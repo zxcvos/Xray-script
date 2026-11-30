@@ -523,27 +523,47 @@ function install_cloudreve_v4() {
 }
 
 # =============================================================================
-# 函数名称: update_cloudreve_v4
-# 功能描述: 更新 Cloudreve v4 服务。
-#           通过停止服务、拉取最新镜像、重启服务来实现。
-# 参数: 无
-# 返回值: 无 (执行更新过程)
+# 函数名称: check_cloudreve_v4_postgres
+# 功能描述: 在更新前确认 Compose 指定的 PostgreSQL 主版本与运行中的镜像一致。
 # =============================================================================
-function update_cloudreve_v4() {
-    # 检查名为 cloudreve_v4 的容器是否在运行
-    if docker ps --format "{{.Names}}" | grep -q "^cloudreve_v4\$"; then
-        # 打印更新服务的信息
-        print_info "$(echo "$I18N_DATA" | jq -r '.docker.cloudreve_v4.update')"
-        # 切换到 Cloudreve v4 目录
-        cd "${CLOUDREVE_V4_DIR}"
-        # 停止服务
-        docker compose down
-        # 拉取最新的镜像
-        docker compose pull
-        # 重启服务
-        docker compose up -d
+function check_cloudreve_v4_postgres() {
+    local config image container_id image_id image_env running_major requested_major
+    # 读取实际生效的 Compose 配置（包括覆盖文件和变量插值）。
+    if ! config=$(docker compose config --format json) ||
+        ! image=$(jq -er '.services.postgresql.image | strings | select(length > 0)' <<<"${config}"); then
+        print_error "$(jq -r '.docker.cloudreve_v4.postgres_config_error' <<<"${I18N_DATA}")"
+    fi
+    if [[ ! "${image}" =~ ^(docker\.io/)?(library/)?postgres:([1-9][0-9]+)(\.[0-9]+)?(-[a-z0-9][a-z0-9.-]*)?$ ]]; then
+        print_error "$(jq -r '.docker.cloudreve_v4.postgres_pin_required' <<<"${I18N_DATA}") (${image})"
+    fi
+    requested_major="${BASH_REMATCH[3]}"
+
+    # 使用正在运行的容器的镜像 ID，而非会被重新指向的标签。
+    if ! container_id=$(docker compose ps --status running -q postgresql) || [[ -z "${container_id}" ]] ||
+        ! image_id=$(docker inspect --format '{{.Image}}' "${container_id}") ||
+        ! image_env=$(docker image inspect --format '{{json .Config.Env}}' "${image_id}") ||
+        ! running_major=$(jq -er '.[] | select(startswith("PG_MAJOR=")) | ltrimstr("PG_MAJOR=")' <<<"${image_env}") ||
+        [[ ! "${running_major}" =~ ^[1-9][0-9]+$ ]]; then
+        print_error "$(jq -r '.docker.cloudreve_v4.postgres_version_unknown' <<<"${I18N_DATA}")"
+    fi
+    if [[ "${requested_major}" != "${running_major}" ]]; then
+        print_error "$(jq -r --arg running "${running_major}" --arg requested "${requested_major}" \
+            '.docker.cloudreve_v4.postgres_major_mismatch | gsub("\\{running\\}"; $running) | gsub("\\{requested\\}"; $requested)' <<<"${I18N_DATA}")"
     fi
 }
+
+# 更新失败时不先停服务；拉取成功后才让 Compose 重建有变更的容器。
+function update_cloudreve_v4() (
+    local running
+    running=$(docker ps --filter 'name=^/cloudreve_v4$' --format '{{.Names}}') || return 1
+    [[ "${running}" == 'cloudreve_v4' ]] || return 0
+
+    cd "${CLOUDREVE_V4_DIR}" || return 1
+    check_cloudreve_v4_postgres
+    print_info "$(jq -r '.docker.cloudreve_v4.update' <<<"${I18N_DATA}")"
+    docker compose pull || return 1
+    docker compose up -d
+)
 
 # =============================================================================
 # 函数名称: purge_cloudreve_v4

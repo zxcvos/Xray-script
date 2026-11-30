@@ -377,6 +377,10 @@
       "start": "启动 Cloudreve v4 服务",
       "stop": "停止 Cloudreve v4 服务",
       "update": "更新 Cloudreve v4 镜像",
+      "postgres_config_error": "无法从实际生效的 Cloudreve v4 Compose 配置读取 PostgreSQL 镜像，已取消更新。",
+      "postgres_pin_required": "请先将官方 postgres 镜像固定到与现有数据一致的主版本，再执行更新。不要使用 latest。",
+      "postgres_version_unknown": "无法确认运行中的 PostgreSQL 主版本，已取消更新。请检查数据库容器后重试。",
+      "postgres_major_mismatch": "运行中的 PostgreSQL 主版本为 {running}，Compose 指定了 {requested}。已取消更新；如需切换主版本，请先备份并单独迁移数据库。",
       "purge": "卸载 Cloudreve v4 服务",
       "start_service": "启动 Cloudreve v4 服务",
       "install_fallback": "未找到 Cloudreve v4 相关目录"

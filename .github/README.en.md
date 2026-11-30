@@ -212,6 +212,8 @@ The downside is long compilation time.
 
 **Cloudreve:** `$HOME/.xray-script/docker/cloudreve`
 
+New Cloudreve v4 installations use `postgres:17`, matching the [official Cloudreve Compose file](https://github.com/cloudreve/docker-compose/blob/main/docker-compose.yml). If an existing installation still uses `postgres:latest`, back up the database and pin the deployed Compose file to the PostgreSQL major version that matches your existing data. Use `postgres:17` only if your existing database is on 17. The script does not rewrite deployed Compose files or migrate PostgreSQL data.
+
 **Cloudflare-warp:** `$HOME/.xray-script/docker/warp`
 
 **Xray:** See **[Xray-install](https://github.com/XTLS/Xray-install)**

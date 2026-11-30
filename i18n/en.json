@@ -377,6 +377,10 @@
       "start": "Starting Cloudreve v4 service",
       "stop": "Stopping Cloudreve v4 service",
       "update": "Updating Cloudreve v4 image",
+      "postgres_config_error": "Cannot read the PostgreSQL image from the active Cloudreve v4 Compose configuration; update cancelled.",
+      "postgres_pin_required": "Pin the official postgres image to the major version that matches your existing data before updating. Do not use latest.",
+      "postgres_version_unknown": "Cannot verify the running PostgreSQL major version; update cancelled. Check the database container before retrying.",
+      "postgres_major_mismatch": "PostgreSQL is running major version {running}, but Compose selects {requested}. Update cancelled; back up and migrate the database separately before changing majors.",
       "purge": "Purging Cloudreve v4 service",
       "start_service": "Starting Cloudreve v4 service",
       "install_fallback": "Cloudreve v4 directory not found"

@@ -211,6 +211,8 @@ SNI 配置适合安装一次后长期使用，不适合反复重置系统安装�
 
 **Cloudreve:** `$HOME/.xray-script/docker/cloudreve`
 
+Cloudreve v4 新装使用 `postgres:17`，与 [Cloudreve 官方 Compose 文件](https://github.com/cloudreve/docker-compose/blob/main/docker-compose.yml) 一致。已有安装如果仍使用 `postgres:latest`，请先备份数据库，然后在实际部署的 Compose 文件中固定与现有数据匹配的 PostgreSQL 主版本（只有现有数据库为 17 时才改成 `postgres:17`）。脚本更新不会自动修改已有 Compose 文件或迁移数据库。
+
 **Cloudflare-warp:** `$HOME/.xray-script/docker/warp`
 
 **Xray:** 见 **[Xray-install](https://github.com/XTLS/Xray-install)**

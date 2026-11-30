@@ -21,10 +21,8 @@ services:
       - backend_data:/cloudreve/data
 
   postgresql:
-    # Best practice: Pin to major version. 
-    # NOTE: For major version jumps:
-    # backup & consult https://www.postgresql.org/docs/current/pgupgrade.html 
-    image: postgres:17    
+    # Match Cloudreve's Compose file; major upgrades require a data migration.
+    image: postgres:17
     container_name: postgresql
     restart: unless-stopped
     environment:
