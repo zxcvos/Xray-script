@@ -22,6 +22,7 @@
     "publicKey": "",
     "hash32": "",
     "target": "",
+    "target_port": 443,
     "serverNames": [
       ""
     ],

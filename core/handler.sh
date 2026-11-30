@@ -263,8 +263,13 @@ function exec_read() {
             exec_check '--password' "${result}" || continue
             ;;
         target)
-            # 验证目标域名
+            # 监听端口和 REALITY 目标端口各自独立；serverNames 只使用域名。
             exec_check '--domain' "${result}" || continue
+            CONFIG_DATA['target_port']=443
+            if [[ "${result}" == *:* ]]; then
+                CONFIG_DATA['target_port']=$((10#${result#*:}))
+                result="${result%%:*}"
+            fi
             ;;
         only-change-domain)
             # 为仅更新域名选项设置默认值 'Y'
@@ -873,6 +878,7 @@ function handler_script_config() {
     local XHTTP_PATH="${CONFIG_DATA['path']:-$(exec_generate '--path')}"
     # 获取或生成目标域名
     local TARGET_DOMAIN="${CONFIG_DATA['target']:-$(exec_generate '--target')}"
+    local TARGET_PORT="${CONFIG_DATA['target_port']:-443}"
     # 生成服务器名称列表
     local SERVER_NAMES="$(exec_generate '--server-names' "${TARGET_DOMAIN}")"
     # 获取 CDN 域名
@@ -930,8 +936,8 @@ function handler_script_config() {
     # 根据配置标签更新特定字段 (第四部分)
     case "${CONFIG_TAG,,}" in
     vision | xhttp | trojan | fallback | sni)
-        # 更新目标域名、服务器名称和 Short IDs
-        SCRIPT_CONFIG="$(echo "${SCRIPT_CONFIG}" | jq --arg target "${TARGET_DOMAIN}" '.xray.target = $target')"
+        # 分别保存目标域名和端口，避免在 serverNames 中引入端口。
+        SCRIPT_CONFIG="$(echo "${SCRIPT_CONFIG}" | jq --arg target "${TARGET_DOMAIN}" --argjson port "${TARGET_PORT}" '.xray.target = $target | .xray.target_port = $port')"
         SCRIPT_CONFIG="$(echo "${SCRIPT_CONFIG}" | jq --argjson serverNames "${SERVER_NAMES}" '.xray.serverNames = $serverNames')"
         SCRIPT_CONFIG="$(echo "${SCRIPT_CONFIG}" | jq --argjson shortIds "${SHORT_IDS}" '.xray.shortIds = $shortIds')"
         ;;
@@ -997,6 +1003,7 @@ function handler_xray_config() {
     local TROJAN_PASSWORD="$(echo "${SCRIPT_CONFIG}" | jq -r '.xray.trojan')"        # 获取 Trojan 密码
     local KCP_SEED="$(echo "${SCRIPT_CONFIG}" | jq -r '.xray.kcp')"                  # 获取 mKCP Seed
     local TARGET_DOMAIN="$(echo "${SCRIPT_CONFIG}" | jq -r '.xray.target')"          # 获取目标域名
+    local TARGET_PORT="$(echo "${SCRIPT_CONFIG}" | jq -r '.xray.target_port // 443')" # 旧配置默认使用 443
     local SERVER_NAMES="$(echo "${SCRIPT_CONFIG}" | jq -r '.xray.serverNames')"      # 获取服务器名称
     local PRIVATE_KEY="$(echo "${SCRIPT_CONFIG}" | jq -r '.xray.privateKey')"        # 获取私钥
     local SHORT_IDS="$(echo "${SCRIPT_CONFIG}" | jq -r '.xray.shortIds')"            # 获取 Short IDs
@@ -1034,7 +1041,7 @@ function handler_xray_config() {
     vision | xhttp | trojan | fallback | sni)
         # 如果不是 sni 配置，更新 Reality 目标
         if [[ "${CONFIG_TAG,,}" != 'sni' ]]; then
-            XRAY_CONFIG="$(echo "${XRAY_CONFIG}" | jq --arg target "${TARGET_DOMAIN}:443" '.inbounds[1].streamSettings.realitySettings.target = $target')"
+            XRAY_CONFIG="$(echo "${XRAY_CONFIG}" | jq --arg target "${TARGET_DOMAIN}:${TARGET_PORT}" '.inbounds[1].streamSettings.realitySettings.target = $target')"
         fi
         # 更新 Reality 服务器名称、私钥和 Short IDs
         XRAY_CONFIG="$(echo "${XRAY_CONFIG}" | jq --argjson serverNames "${SERVER_NAMES}" '.inbounds[1].streamSettings.realitySettings.serverNames = $serverNames')"

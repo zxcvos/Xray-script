@@ -235,10 +235,8 @@ function dns_resolution() {
 # 返回值: 0-连接成功 1-连接失败 (由 /dev/tcp 操作的退出码决定)
 # =============================================================================
 function test_tcp_connection() {
-    # 尝试打开到 host:port 的 TCP 连接，将输出重定向到 /dev/null
-    # 成功则返回 0，失败（如连接被拒绝、超时）则返回非 0
-    echo >/dev/tcp/"$1"/"$2" 2>/dev/null
-    return $? # 返回上一条命令的退出码
+    # 仅建立连接，不向目标发送数据；由调用方打印失败信息。
+    { : >/dev/tcp/"$1"/"$2"; } 2>/dev/null
 }
 
 # =============================================================================
@@ -386,14 +384,15 @@ function check_sni_ports() {
 # 功能描述: 使用 openssl s_client 命令获取指定域名的 TLS 信息。
 # 参数:
 #   $1: 域名 (domain)
+#   $2: TLS 端口 (port)
 # 返回值: TLS 连接的详细信息 (echo 输出)
 # 注意: 会过滤掉空字节 (\0)
 # =============================================================================
 function get_tls_info() {
-    # 向域名的 443 端口发起 TLS 1.3 连接请求，并指定 ALPN 为 h2
+    # 向目标端口发起 TLS 1.3 连接请求，并指定 ALPN 为 h2
     # 使用 echo QUIT 发送退出命令，stdbuf -oL 确保输出行缓冲
     # 2>&1 将错误输出合并到标准输出，tr -d '\0' 过滤掉空字节
-    echo QUIT | stdbuf -oL openssl s_client -connect "${1}:443" -tls1_3 -alpn h2 2>&1 | tr -d '\0'
+    echo QUIT | stdbuf -oL openssl s_client -connect "${1}:${2}" -servername "$1" -tls1_3 -alpn h2 2>&1 | tr -d '\0'
 }
 
 # =============================================================================
@@ -606,19 +605,21 @@ function check_short_id() {
 
 # =============================================================================
 # 函数名称: check_domain_security
-# 功能描述: 全面检查域名的安全性，包括格式、解析、TCP 连接和 TLS 信息。
+# 功能描述: 检查 REALITY 目标的格式、解析、TCP 连接和 TLS 信息。
 # 参数:
-#   $1: 待检查的域名 (domain)
+#   $1: 域名或域名:端口（默认 443）
 # 返回值: 0-安全检查通过 1-安全检查失败 (并打印详细的检查过程和结果到 >&2)
 # =============================================================================
 function check_domain_security() {
-    local domain="$1" # 获取域名参数
+    local target="$1"
+    local domain="${target%%:*}"
+    local port=443
 
     # 打印正在检查的信息
-    _info "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.domain.security_check")${domain}"
+    _info "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.domain.security_check")${target}"
 
-    # 如果域名为空，则认为是有效的（可能表示不使用域名）
-    if [[ -z "${domain}" ]]; then
+    # 留空时保留随机选择目标的行为。
+    if [[ -z "${target}" ]]; then
         _pass "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.domain.empty")"
         return 0
     fi
@@ -629,6 +630,16 @@ function check_domain_security() {
         return 1
     fi
 
+    if [[ "${target}" == *:* ]]; then
+        port="${target#*:}"
+        if [[ ! "${port}" =~ ^[0-9]{1,5}$ ]] || ! ((10#${port} >= 1 && 10#${port} <= 65535)); then
+            _fail "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.port.range_error")${port}"
+            return 1
+        fi
+        port=$((10#${port}))
+    fi
+    local endpoint="${domain}:${port}"
+
     # 测试域名解析
     _test "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.domain.resolve")${domain}"
     if ! resolve_domain "$domain"; then
@@ -636,21 +647,21 @@ function check_domain_security() {
         return 1
     fi
 
-    # 测试到域名 443 端口的 TCP 连接
-    _test "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.tcp.connect_check"): ${domain}:443"
-    if ! test_tcp_connection "$domain" 443; then
-        _fail "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.tcp.connect_fail" | sed "s/\${domain}/${domain}/")"
+    # TCP 和 TLS 必须检查同一个目标地址。
+    _test "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.tcp.connect_check")${endpoint}"
+    if ! test_tcp_connection "$domain" "$port"; then
+        _fail "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.tcp.connect_fail")${endpoint}"
         return 1
     fi
 
     # 获取域名的 TLS 信息
-    _test "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.tls.info"): ${domain}"
+    _test "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.tls.info")${endpoint}"
     local tls_info
-    tls_info=$(get_tls_info "$domain")
+    tls_info=$(get_tls_info "$domain" "$port")
 
     # 检查是否支持 TLS 1.3
     if ! echo "$tls_info" | grep -q "TLSv1.3"; then
-        _fail "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.tls.error")"
+        _fail "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.tls.error")${endpoint}"
         return 1
     else
         _pass "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.tls.pass")"
@@ -660,7 +671,7 @@ function check_domain_security() {
     if echo "$tls_info" | grep -q "X25519"; then
         _pass "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.tls.key_exchange_pass")"
     else
-        _fail "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.tls.key_exchange_warn")$domain"
+        _fail "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.tls.key_exchange_warn")${endpoint}"
         return 1
     fi
 

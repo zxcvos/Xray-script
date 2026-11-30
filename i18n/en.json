@@ -187,12 +187,12 @@
     "block_cn": "Enable China IP blocking [Y/n] ?",
     "block_ad": "Enable ad blocking [Y/n] ?",
     "auto_geo": "Enable geodata auto-update [Y/n] ?",
-    "port": "Enter port (range: 1-65535, default: 443, mKCP random): ",
+    "port": "Enter Xray listen port (range: 1-65535, default: 443, mKCP random): ",
     "uuid": "Enter UUID (custom string supported, default auto-generated): ",
     "fallback": "Enter Fallback UUID (custom string supported, default auto-generated): ",
     "seed": "Enter seed (default auto-generated): ",
     "password": "Enter password (default auto-generated): ",
-    "target": "Enter target domain (default random): ",
+    "target": "Enter REALITY target (domain[:port], default port: 443; blank: random domain): ",
     "only_change_domain": "Only change domain [Y/n]: ",
     "domain": "Enter website domain (for Reality): ",
     "cdn": "Enter website domain (for CDN): ",
@@ -284,11 +284,11 @@
     },
     "tcp": {
       "connect_check": "Testing TCP connection: ",
-      "connect_fail": "Cannot connect to ${domain}:443"
+      "connect_fail": "Cannot connect to "
     },
     "tls": {
       "info": "Fetching TLS information: ",
-      "version_error": "TLS connection failed, may not support TLS 1.3: ",
+      "error": "TLS connection failed, may not support TLS 1.3: ",
       "pass": "Supports TLS 1.3",
       "key_exchange_warn": "Does not use X25519 key exchange: ",
       "key_exchange_pass": "Uses X25519 key exchange"

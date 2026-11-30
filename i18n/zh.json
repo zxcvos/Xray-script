@@ -187,12 +187,12 @@
     "block_cn": "是否开启国内 ip 屏蔽 [Y/n] ",
     "block_ad": "是否开启广告屏蔽 [Y/n] ",
     "auto_geo": "是否开启 geodata 自动更新功能 [Y/n] ",
-    "port": "请输入 port (端口范围是 1-65535 ，默认: 443, mKCP随机生成): ",
+    "port": "请输入 Xray 监听端口 (范围: 1-65535，默认: 443，mKCP 随机生成): ",
     "uuid": "请输入 UUID (支持自定义字符串，默认自动生成): ",
     "fallback": "请输入 Fallback UUID (支持自定义字符串，默认自动生成): ",
     "seed": "请输入 seed (默认自动生成): ",
     "password": "请输入 password (默认自动生成): ",
-    "target": "请输入目标域名 target (默认随机选择): ",
+    "target": "请输入 REALITY 目标 (域名[:端口]，默认端口: 443；留空随机选域名): ",
     "only_change_domain": "仅更新域名 [Y/n]: ",
     "domain": "请输入网站域名 (供 Reality 使用): ",
     "cdn": "请输入网站域名 (供 CDN 使用): ",
@@ -284,7 +284,7 @@
     },
     "tcp": {
       "connect_check": "正在测试 TCP 连接：",
-      "connect_fail": "无法连接到 ${domain}:443"
+      "connect_fail": "无法连接到 "
     },
     "tls": {
       "info": "正在获取 TLS 信息：",
