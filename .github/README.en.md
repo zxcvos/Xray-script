@@ -72,6 +72,12 @@
    7. Custom sites are "pure reverse proxy sites". They do not include Xray `xhttp/grpc` paths and are not managed by the Cloudreve integration; the proxy layer does not inject an extra `Content-Security-Policy`, so CSP should be controlled by the upstream application.
 4. v2026.11.30 fixes `@: unknown option -- -` when installing or updating Xray (#66, #68). Upgrades preserve the existing Xray systemd service configuration, and fresh SNI installations work with the upstream installer's default non-root account.
    1. If Xray-script is already installed, run it again, accept the script update, and then retry the Xray install or update. You do not need to uninstall your existing setup.
+5. v2026.11.30.1 fixes GeoData updates, WARP image builds on ARM64, and REALITY target port checks. It also improves SNI and Cloudreve v4 configuration management. Run the script again and accept the update; no reinstall is needed.
+   1. GeoData download or validation failures leave existing files untouched. If Xray cannot restart after the files are replaced, the script restores the old files and attempts to recover the service (#55).
+   2. The WARP image now selects packages for the target architecture, fixing ARM64 builds (#42).
+   3. A REALITY target such as `example.com:8443` uses the specified port for TCP and TLS checks. A bare hostname still defaults to `443`; the Xray listen port is configured separately (#61).
+   4. Opening **SNI Configuration** before enabling SNI shows the setup path and returns to the menu without changing configuration (#43). SNI requires different domains for REALITY and CDN (#48).
+   5. Both the standard and Watchtower templates for Cloudreve v4 pin `postgres:17`. If an existing deployment uses `latest`, check the running database's major version and pin the image to match it. Back up and migrate separately before changing major versions (#45).
 
 ## Share Links
 
