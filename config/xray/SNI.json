@@ -58,7 +58,7 @@
     },
     {
       "tag": "VLESS-Vision-REALITY",
-      "listen": "/dev/shm/nginx/nginx_to_xray_vision.sock,0666",
+      "listen": "/run/xray-script-sni/nginx_to_xray_vision.sock,0600",
       "protocol": "vless",
       "settings": {
         "clients": [
@@ -72,7 +72,7 @@
         "decryption": "none",
         "fallbacks": [
           {
-            "dest": "/dev/shm/nginx/to_xray_xhttp.sock"
+            "dest": "/run/xray-script-sni/to_xray_xhttp.sock"
           }
         ]
       },
@@ -110,7 +110,7 @@
     },
     {
       "tag": "VLESS-XHTTP-REALITY",
-      "listen": "/dev/shm/nginx/to_xray_xhttp.sock,0666",
+      "listen": "/run/xray-script-sni/to_xray_xhttp.sock,0600",
       "protocol": "vless",
       "settings": {
         "clients": [

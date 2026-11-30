@@ -154,11 +154,13 @@ function exec_read() {
 #   $1: is_change - 控制流程模式。'y' 表示仅更改 web 配置；
 #                   'n' 表示执行完整安装流程 (安装脚本、Nginx、Xray 配置)。
 #                   默认为 'y'。
+#   $2: version - 完整安装时所选的 Xray 版本，可省略
 # 返回值: 无 (通过调用其他函数和脚本执行操作)
 # =============================================================================
 
 function processes_web_config() {
     local is_change="${1:-y}" # 获取 is_change 参数，默认为 'y'
+    local version="${2:-}"
     local current_tag="$(jq -r '.xray.tag' "${SCRIPT_CONFIG_PATH}")"
     # 显示 Web 配置菜单
     exec_menu '--web'
@@ -180,10 +182,9 @@ function processes_web_config() {
             exec_handler '--sni-ports'
         fi
         exec_handler '--script-config' 'SNI'  # 设置脚本配置为 SNI
-        exec_handler '--install'              # 安装核心组件
+        exec_handler '--install' "${version}" "${version:+y}"
         exec_handler '--nginx-install'        # 安装 Nginx
         exec_handler '--xray-config' "${web}" # 配置 Xray 使用选定的 web 类型
-        exec_handler '--restart'              # 重启 Xray 服务
         exec_handler '--share'                # 显示分享链接
     fi
 }
@@ -217,11 +218,13 @@ function processes_ca_vendor() {
 #           2. 根据用户选择确定 XTLS 配置类型 (Vision, mKCP, XHTTP, Trojan, Fallback, SNI)。
 #           3. 如果选择了 SNI，则调用 processes_web_config 进行特殊处理。
 #           4. 否则，设置脚本配置并执行安装和 Xray 配置。
-# 参数: 无
+# 参数:
+#   $1: version - 完整安装时所选的 Xray 版本，可省略
 # 返回值: 无 (通过调用其他函数和脚本执行操作)
 # =============================================================================
 
 function processes_xray_config() {
+    local version="${1:-}"
     # 显示 Xray 配置菜单
     exec_menu '--config'
     # 获取菜单选择的退出码 (代表用户选择)
@@ -239,12 +242,12 @@ function processes_xray_config() {
     # 如果选择了 SNI 配置
     if [[ "${XTLS_CONFIG}" == 'SNI' ]]; then
         processes_ca_vendor 'init'
-        # 调用 processes_web_config 处理 SNI 特殊流程 (不执行完整安装)
-        processes_web_config 'n'
+        # 调用 processes_web_config 执行 SNI 安装流程
+        processes_web_config 'n' "${version}"
     else
         # 对于其他配置类型
         exec_handler '--script-config' "${XTLS_CONFIG}" # 设置脚本配置
-        exec_handler '--install'                        # 安装核心组件
+        exec_handler '--install' "${version}" "${version:+y}"
         exec_handler '--xray-config'                    # 配置 Xray
         exec_handler '--restart'                        # 重启 Xray 服务
         exec_handler '--share'                          # 显示分享链接
@@ -281,9 +284,8 @@ function processes_xray() {
     if [[ "${is_exec}" == 'y' ]]; then
         exec_handler '--install' "${version}" 'y' # 安装指定版本的 Xray
     else
-        # 如果 is_exec 为 'n'，则仅设置版本，然后进入配置流程
-        exec_handler '--version' "${version}" # 设置 Xray 版本
-        processes_xray_config                 # 进入 Xray 配置流程
+        # 将所选版本传给安装流程，不提前写入配置。
+        processes_xray_config "${version}"
     fi
 }
 

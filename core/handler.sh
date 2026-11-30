@@ -63,6 +63,8 @@ readonly TRAFFIC_PATH="${TOOL_DIR}/traffic.sh"  # 流量统计脚本
 readonly GEODATA_PATH="${TOOL_DIR}/geodata.sh"  # GeoData 更新脚本
 # 定义外部配置文件和脚本的路径
 readonly XRAY_CONFIG_PATH="/usr/local/etc/xray/config.json"    # Xray 最终配置文件路径
+readonly XRAY_SNI_SOCKET_DIR="/run/xray-script-sni"
+readonly XRAY_SNI_DROP_IN="/etc/systemd/system/xray.service.d/90-xray-script-sni.conf"
 readonly SCRIPT_CONFIG_PATH="${SCRIPT_CONFIG_DIR}/config.json" # 脚本主配置文件路径
 readonly ACME_PATH="${HOME}/.acme.sh/acme.sh"                  # ACME.sh 脚本路径
 
@@ -416,11 +418,37 @@ function ensure_nginx_support_files() {
     sync_missing_nginx_support_dir "${CONFIG_DIR}/nginx/conf/nginxconfig.io" "${NGINX_CONFIG_DIR}/nginxconfig.io" || return 1
 }
 
+function get_sni_xray_socket_dir() {
+    # 保留已部署的旧布局，避免仅更新脚本后重建 Nginx 配置时切断现有代理。
+    if jq -e 'any(.inbounds[]?; ((.listen // "") | split(",")[0]) == "/dev/shm/nginx/nginx_to_xray_vision.sock")' \
+        "${XRAY_CONFIG_PATH}" >/dev/null 2>&1; then
+        printf '%s\n' /dev/shm/nginx
+    else
+        printf '%s\n' "${XRAY_SNI_SOCKET_DIR}"
+    fi
+}
+
+function configure_xray_sni_runtime() {
+    local source_path="${SCRIPT_XRAY_DIR}/xray-sni.conf"
+    if [[ "$1" == "${XRAY_SNI_SOCKET_DIR}" ]]; then
+        if ! cmp -s "${source_path}" "${XRAY_SNI_DROP_IN}"; then
+            mkdir -p "${XRAY_SNI_DROP_IN%/*}" || return
+            install -m 0644 "${source_path}" "${XRAY_SNI_DROP_IN}" || return
+        fi
+    elif [[ -f "${XRAY_SNI_DROP_IN}" ]]; then
+        rm -f -- "${XRAY_SNI_DROP_IN}" || return
+    else
+        return 0
+    fi
+    systemctl daemon-reload
+}
+
 function write_stream_config() {
     local target_path="$1"
     local source_config="${2:-${SCRIPT_CONFIG}}"
     local domain="$(echo "${source_config}" | jq -r '.nginx.domain')"
     local cdn_domain="$(echo "${source_config}" | jq -r '.nginx.cdn')"
+    local xray_socket_dir="$(get_sni_xray_socket_dir)"
     local site_domain=''
     local site_port=''
     local socket_name=''
@@ -440,7 +468,7 @@ function write_stream_config() {
         echo '    }'
         echo
         echo '    upstream nginx_to_xray_vision {'
-        echo '        server unix:/dev/shm/nginx/nginx_to_xray_vision.sock;'
+        printf '        server unix:%s/nginx_to_xray_vision.sock;\n' "${xray_socket_dir}"
         echo '    }'
         echo
         echo '    upstream cdn_to_nginx {'
@@ -979,8 +1007,9 @@ function handler_xray_config() {
     local XRAY_RULES_AD="$(echo "${SCRIPT_CONFIG}" | jq -r '.xray.rules.ad')"        # 获取 ad 规则状态
     local XRAY_RULES="$(echo "${SCRIPT_CONFIG}" | jq -r '.rules')"                   # 获取路由规则
     local WARP_STATUS="$(echo "${SCRIPT_CONFIG}" | jq -r '.xray.warp')"              # 获取 WARP 状态
+    local xray_socket_dir=''
     # 加载对应配置标签的 Xray 配置模板
-    XRAY_CONFIG="$(jq '.' ${SCRIPT_XRAY_DIR}/${CONFIG_TAG}.json)"
+    XRAY_CONFIG="$(jq '.' "${SCRIPT_XRAY_DIR}/${CONFIG_TAG}.json")" || return
     # 如果配置标签不是 sni，则更新端口
     if [[ "${CONFIG_TAG,,}" != 'sni' ]]; then
         XRAY_CONFIG="$(echo "${XRAY_CONFIG}" | jq --argjson port "${XRAY_PORT}" '.inbounds[1].port = $port')"
@@ -1025,6 +1054,16 @@ function handler_xray_config() {
         XRAY_CONFIG="$(echo "${XRAY_CONFIG}" | jq --arg path "${XHTTP_PATH}" '.inbounds[2].streamSettings.xhttpSettings.path = $path')"
         ;;
     esac
+    if [[ "${CONFIG_TAG,,}" == 'sni' ]]; then
+        xray_socket_dir="$(get_sni_xray_socket_dir)"
+        if [[ "${xray_socket_dir}" == '/dev/shm/nginx' ]]; then
+            XRAY_CONFIG="$(jq '
+                .inbounds[1].listen = "/dev/shm/nginx/nginx_to_xray_vision.sock,0666"
+                | .inbounds[1].settings.fallbacks[0].dest = "/dev/shm/nginx/to_xray_xhttp.sock"
+                | .inbounds[2].listen = "/dev/shm/nginx/to_xray_xhttp.sock,0666"
+            ' <<< "${XRAY_CONFIG}")" || return
+        fi
+    fi
     # 处理路由规则
     case "${XRAY_RULES_STATUS}" in
     0)
@@ -1052,7 +1091,8 @@ function handler_xray_config() {
     # 更新脚本配置中的路由规则
     SCRIPT_CONFIG="$(echo "${SCRIPT_CONFIG}" | jq --argjson rules "${XRAY_RULES}" '.rules = $rules')"
     # 将更新后的脚本配置和 Xray 配置写入文件
-    echo "${SCRIPT_CONFIG}" >"${SCRIPT_CONFIG_PATH}" && sleep 2
+    configure_xray_sni_runtime "${xray_socket_dir}" || return
+    persist_script_config || return
     echo "${XRAY_CONFIG}" >"${XRAY_CONFIG_PATH}" && sleep 2
 }
 
@@ -1123,34 +1163,30 @@ function handler_read_xray_config() {
 # 函数名称: handler_sni_config
 # 功能描述: 处理 SNI 配置相关的特殊操作。
 #           1. 根据当前配置标签决定是否需要停止相关服务。
-#           2. 如果是 SNI 配置，则调用 handler_web 配置 Web 服务。
-# 参数:
-#   $1: web - Web 服务类型 (normal, v3, v4)
+#           2. 如果是 SNI 配置，则配置 Nginx 站点和证书。
+# 参数: 无
 # 返回值: 无 (通过调用其他函数执行操作)
 # =============================================================================
 function handler_sni_config() {
     # 从脚本配置中读取当前配置标签
     local CONFIG_TAG="$(echo "${SCRIPT_CONFIG}" | jq -r '.xray.tag')"
-    local web="${1}" # 获取 Web 服务类型参数
     # 根据当前配置标签执行不同操作
     case "${CONFIG_TAG,,}" in
     mkcp | vision | xhttp | trojan | fallback)
         # 对于非 SNI 配置，停止 Cloudreve 和 Nginx 服务
         handler_cloudreve_v3 'stop'
         handler_cloudreve_v4 'stop'
-        handler_nginx_stop
+        handler_nginx_stop || true # Nginx 可能未安装或已停用
         ;;
     sni)
         # 为域名和 CDN 配置 Nginx 和 SSL
-        handler_change_domain 'domain' 'n'
-        handler_change_domain 'cdn' 'n'
+        handler_change_domain 'domain' 'n' || return
+        handler_change_domain 'cdn' 'n' || return
         if (( $(echo "${SCRIPT_CONFIG}" | jq -r '.nginx.custom_sites // [] | length') > 0 )); then
             echo -e "${GREEN}[$(echo "$I18N_DATA" | jq -r '.title.info')]${NC} $(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.custom_sites.syncing")" >&2
             sync_custom_sites_config "${SCRIPT_CONFIG}" || _error "failed to sync custom sites"
             rebuild_stream_config "${SCRIPT_CONFIG}"
         fi
-        # 对于 SNI 配置，调用 handler_web 配置 Web 服务
-        handler_web "${web}"
         ;;
     esac
 }
@@ -1387,36 +1423,31 @@ function handler_custom_sites() {
 }
 
 # =============================================================================
-# 函数名称: handler_xray_version
-# 功能描述: 处理 Xray 版本配置。
-#           1. 根据输入参数确定 Xray 版本。
-#           2. 从 GitHub API 获取最新版本或自定义版本。
-#           3. 将版本信息更新到脚本配置中。
+# 函数名称: resolve_xray_version
+# 功能描述: 解析 Xray 版本，不修改脚本配置。
 # 参数:
-#   $1: xray_version - 版本指定 ("latest", "custom", 或具体版本号)，默认为 release
-# 返回值: 无 (直接修改 CONFIG_DATA 和 SCRIPT_CONFIG 全局变量)
+#   $1: xray_version - "latest"、"release"、"custom" 或具体版本号
 # =============================================================================
-function handler_xray_version() {
-    local xray_version="$1" # 获取版本指定参数
-    # 根据版本指定参数确定具体版本
-    case "${xray_version,,}" in
+function resolve_xray_version() {
+    local requested_version="$1"
+    local response version
+    case "${requested_version,,}" in
     latest)
-        # 获取最新的 Xray 版本
-        CONFIG_DATA['version']="$(curl -fsSL https://api.github.com/repos/XTLS/Xray-core/releases | jq -r '.[0].tag_name')"
+        response="$(curl -fsSL https://api.github.com/repos/XTLS/Xray-core/releases)" || return
+        version="$(jq -er '.[0].tag_name' <<<"${response}")" || return
+        ;;
+    release)
+        response="$(curl -fsSL https://api.github.com/repos/XTLS/Xray-core/releases/latest)" || return
+        version="$(jq -er '.tag_name' <<<"${response}")" || return
         ;;
     custom)
-        # 读取用户自定义的版本
-        exec_read 'version'
+        exec_read 'version' || return
+        version="${CONFIG_DATA['version']}"
         ;;
-    *)
-        # 获取最新的 release 版本
-        CONFIG_DATA['version']="$(curl -fsSL https://api.github.com/repos/XTLS/Xray-core/releases/latest | jq -r '.tag_name')"
-        ;;
+    *) version="${requested_version}" ;;
     esac
-    # 更新脚本配置中的 Xray 版本
-    SCRIPT_CONFIG="$(echo "${SCRIPT_CONFIG}" | jq --arg xray "${CONFIG_DATA['version']}" '.xray.version = $xray')"
-    # 将更新后的脚本配置写入文件
-    echo "${SCRIPT_CONFIG}" >"${SCRIPT_CONFIG_PATH}" && sleep 2
+    [[ "${version}" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([.-][[:alnum:]]+)*$ ]] || return 1
+    printf '%s\n' "v${version#v}"
 }
 
 # =============================================================================
@@ -1455,29 +1486,37 @@ function handler_change_xray_port() {
 # =============================================================================
 # 函数名称: handler_install
 # 功能描述: 安装 Xray 核心。
-#           1. 确定要安装的 Xray 版本。
-#           2. 检查系统中是否已安装 Xray。
-#           3. 如果未安装或强制安装，则从 Xray-install 脚本安装。
+#           1. 普通配置操作跳过已安装的 Xray；升级保留已有 systemd 单元。
+#           2. 仅在 Xray-install 成功后记录版本。
 # 参数:
 #   $1: xray_version - (可选) 要安装的 Xray 版本
 #   $2: force_install - (可选) 是否强制安装 ('y' 表示强制)，默认为 'n'
-# 返回值: 无 (通过调用外部脚本执行安装)
+# 返回值: 安装或写入版本失败时返回非零状态。
 # =============================================================================
 function handler_install() {
-    local xray_version="$1"       # 获取版本参数
-    local force_install="${2:-n}" # 获取强制安装参数，默认为 'n'
-    # 如果提供了版本参数，则处理版本配置
-    if [[ -n "${xray_version}" ]]; then
-        handler_xray_version "${xray_version}"
-    else
-        # 否则从脚本配置中读取版本
-        CONFIG_DATA['version']="$(echo "${SCRIPT_CONFIG}" | jq -r '.xray.version')"
+    local requested_version="${1:-}"
+    local force_install="${2:-n}"
+    local version installer
+    local -a install_args=(install)
+
+    if cmd_exists 'xray' || [[ -f '/etc/systemd/system/xray.service' ]]; then
+        if cmd_exists 'xray' && [[ "${force_install}" == 'n' ]]; then
+            return 0
+        fi
+        install_args+=(--no-update-service)
     fi
-    # 检查 Xray 命令是否存在，或是否强制安装
-    if ! cmd_exists 'xray' || [[ "${force_install}" != n ]]; then
-        # 调用 Xray-install 脚本进行安装
-        bash -c "$(curl -L https://github.com/XTLS/Xray-install/raw/main/install-release.sh)" @ install -u root --version "${CONFIG_DATA['version']}"
+
+    if [[ -z "${requested_version}" ]]; then
+        requested_version="$(jq -r '.xray.version // empty' <<<"${SCRIPT_CONFIG}")" || return
     fi
+    version="$(resolve_xray_version "${requested_version:-release}")" || _error "failed to resolve Xray version"
+    installer="$(curl -fsSL https://raw.githubusercontent.com/XTLS/Xray-install/main/install-release.sh)" \
+        || _error "failed to download Xray installer"
+    [[ -n "${installer//[[:space:]]/}" ]] || _error "empty Xray installer"
+    bash -c "${installer}" @ "${install_args[@]}" --version "${version}" || return
+
+    SCRIPT_CONFIG="$(jq --arg version "${version}" '.xray.version = $version' <<<"${SCRIPT_CONFIG}")" || return
+    persist_script_config
 }
 
 # =============================================================================
@@ -1540,8 +1579,8 @@ function handler_stop() {
 # 返回值: 无 (通过 systemctl 命令执行操作)
 # =============================================================================
 function handler_restart() {
-    # 检查 Xray 服务是否活跃，如果活跃则重启，否则启动
-    systemctl -q is-active xray && systemctl -q restart xray || systemctl -q start xray
+    # systemctl restart 也会启动尚未运行的服务。
+    systemctl -q restart xray || return
     # 检查 Xray 服务是否已启用，如果未启用则启用
     systemctl -q is-enabled xray || systemctl -q enable xray
 }
@@ -1834,8 +1873,7 @@ function handler_nginx_stop() {
 # =============================================================================
 function handler_nginx_restart() {
     ensure_nginx_support_files || return 1
-    # 检查 nginx 服务是否活跃，如果活跃则重启，否则启动
-    systemctl -q is-active nginx && systemctl -q restart nginx || systemctl -q start nginx
+    systemctl -q restart nginx || return
     # 检查 nginx 服务是否已启用，如果未启用则启用
     systemctl -q is-enabled nginx || systemctl -q enable nginx
 }
@@ -1902,6 +1940,10 @@ function handler_change_domain() {
     fi
     # 复制站点配置模板到 available 目录
     cp -f "${CONFIG_DIR}/nginx/conf/sites-available/${target_domain}.example.com.conf" "${NGINX_CONFIG_DIR}/sites-available/${CONFIG_DATA["${target_domain}"]}.conf"
+    if [[ "$(get_sni_xray_socket_dir)" == '/dev/shm/nginx' ]]; then
+        sed -i "s|${XRAY_SNI_SOCKET_DIR}/to_xray_xhttp.sock|/dev/shm/nginx/to_xray_xhttp.sock|" \
+            "${NGINX_CONFIG_DIR}/sites-available/${CONFIG_DATA["${target_domain}"]}.conf" || return
+    fi
     # 替换配置文件中的 example.com 为实际域名
     sed -i "s|example.com|${CONFIG_DATA["${target_domain}"]}|g" "${NGINX_CONFIG_DIR}/sites-available/${CONFIG_DATA["${target_domain}"]}.conf"
     # 替换配置文件中的 /yourpath 为 xhttp path
@@ -2081,8 +2123,8 @@ function handler_web() {
         ;;
     esac
     # 重启或启动 Nginx 与 xray 服务
-    handler_nginx_restart
-    handler_restart
+    handler_nginx_restart || return
+    handler_restart || return
     # 更新脚本配置中的 Web 类型
     SCRIPT_CONFIG="$(echo "${SCRIPT_CONFIG}" | jq --arg web "${web}" '.nginx.web = $web')"
     # 将更新后的脚本配置写入文件
@@ -2092,8 +2134,8 @@ function handler_web() {
 # =============================================================================
 # 函数名称: handler_quick_install
 # 功能描述: 执行一键快速安装流程。
-#           1. 调用 handler_script_config 配置脚本。
-#           2. 调用 handler_install 安装 Xray。
+#           1. 调用 handler_install 安装 Xray。
+#           2. 调用 handler_script_config 配置脚本。
 #           3. 调用 handler_xray_config 配置 Xray。
 #           4. 添加默认的阻止规则 (BT, CN IP, AD Domain)。
 #           5. 调用 handler_geodata_cron 更新 GeoData 并设置 Cron。
@@ -2105,14 +2147,14 @@ function handler_web() {
 # =============================================================================
 function handler_quick_install() {
     local quick_install_type="${1:-Vision}" # 获取快速安装类型参数，默认为 Vision
-    # 配置脚本 (设置各种参数)
-    handler_script_config "${quick_install_type}"
     # 安装 Xray (使用 release 版本)
-    handler_install 'release'
+    handler_install 'release' || return
+    # 配置脚本 (设置各种参数)
+    handler_script_config "${quick_install_type}" || return
     # 生成 x25519 配置
-    handler_x25519_config
+    handler_x25519_config || return
     # 配置 Xray (生成并写入 config.json)
-    handler_xray_config
+    handler_xray_config || return
     # 添加默认的阻止规则
     add_rule "bt" "protocol" "bittorrent" "block" 1
     add_rule "cn-ip" "ip" "geoip:cn" "block" "after" "private-ip"
@@ -2120,7 +2162,7 @@ function handler_quick_install() {
     # 更新 GeoData 并设置 Cron 任务 (快速模式)
     handler_geodata_cron 1
     # 重启 Xray 服务
-    handler_restart
+    handler_restart || return
     # 显示分享链接
     handler_share
 }
@@ -2146,7 +2188,6 @@ function main() {
     case "${option}" in
     --quick) handler_quick_install "$1" ;;    # 一键快速安装
     --install) handler_install "$@" ;;        # 安装 Xray
-    --version) handler_xray_version "$1" ;;   # 设置 Xray 版本
     --purge) handler_purge ;;                 # 卸载 Xray
     --nginx-install) handler_nginx_install ;; # 安装 Nginx
     --nginx-update) handler_nginx_update ;;   # 更新 Nginx
@@ -2156,9 +2197,12 @@ function main() {
         handler_script_config         # 更新脚本配置
         ;;
     --xray-config)
-        handler_sni_config "$1" # 处理 SNI 配置
-        handler_x25519_config   # 生成 x25519 配置
-        handler_xray_config     # 更新 Xray 配置
+        handler_sni_config || return
+        handler_x25519_config || return
+        handler_xray_config || return
+        if [[ "$(jq -r '.xray.tag | ascii_downcase' <<<"${SCRIPT_CONFIG}")" == 'sni' ]]; then
+            handler_web "$1" # 先写入 Xray 配置，再启动 Web 和 Xray。
+        fi
         ;;
     --sni-ports) handler_check_sni_ports ;;
     --routing) handler_routing "$@" ;; # 处理路由规则
