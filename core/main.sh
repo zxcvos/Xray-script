@@ -357,20 +357,12 @@ function processes_custom_sites() {
 
 # =============================================================================
 # 函数名称: processes_sni_config
-# 功能描述: 处理 SNI 配置相关的流程。
-#           1. 检查当前 Xray 配置是否为 SNI 模式，如果不是则报错退出。
-#           2. 显示 SNI 配置菜单。
-#           3. 根据用户选择执行不同的 SNI 相关操作 (更改域名/CDN, 更新 Nginx, 配置 Cron, Web 配置, 重置 V3)。
+# 功能描述: 管理已有的 SNI 配置；由配置管理菜单确认当前模式后调用。
 # 参数: 无
 # 返回值: 无 (通过调用其他函数和脚本执行操作)
-# 退出码: 如果当前配置不是 SNI，则调用 _error 退出脚本 (exit 1)
 # =============================================================================
 
 function processes_sni_config() {
-    # 从配置文件中读取当前 Xray 的 tag
-    local tag="$(jq -r '.xray.tag' "${SCRIPT_CONFIG_PATH}")"
-    # 检查 tag 是否为 'sni' (不区分大小写)，如果不是则调用 _error 函数报错退出
-    [[ "${tag,,}" == 'sni' ]] || _error "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.not_support")"
     # 显示 SNI 配置菜单
     exec_menu '--sni'
     # 获取菜单选择的退出码 (代表用户选择)
@@ -425,10 +417,18 @@ function processes_language() {
 # =============================================================================
 
 function processes_config() {
-    # 显示主配置管理菜单
-    exec_menu '--management'
-    # 获取菜单选择的退出码 (代表用户选择)
-    local choose=$(echo $?)
+    local choose tag
+    while true; do
+        exec_menu '--management'
+        choose=$?
+        [[ "${choose}" == 3 ]] || break
+        tag=$(jq -r '.xray.tag // empty' "${SCRIPT_CONFIG_PATH}") || return 1
+        [[ "${tag,,}" == 'sni' ]] && break
+
+        # 仅提示正确入口，不自动开始安装或改动当前配置。
+        printf '\n%b[%s]%b %s\n' "${YELLOW}" "$(jq -r '.title.tip' <<<"${I18N_DATA}")" "${NC}" \
+            "$(jq -r '.main.sni_setup_hint' <<<"${I18N_DATA}")" >&2
+    done
     # 根据用户选择进入不同的子流程
     case ${choose} in
     1) processes_xray_config ;;         # 选择 1：进入 Xray 配置流程
@@ -437,7 +437,7 @@ function processes_config() {
     4) exec_handler '--change-port' ;;  # 选择 4：修改 Xray 端口
     5) exec_handler '--geodata-cron' ;; # 选择 5：配置 GeoData Cron 任务
     6) processes_language ;;            # 选择 6：设置语言
-    *) exit 0 ;;                        # 其他情况：退出脚本
+    *) return 0 ;;                      # 其他情况：结束菜单
     esac
 }
 

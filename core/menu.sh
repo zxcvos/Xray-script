@@ -307,6 +307,7 @@ function menu_config() {
     echo -e "5. $(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.config_management.info5")"
     # 打印分隔线
     echo -e "------------------------------------------------------"
+    echo -e "${RED}0.${NC} $(jq -r '.menu.index.option0' <<<"${I18N_DATA}")"
 }
 
 # =============================================================================

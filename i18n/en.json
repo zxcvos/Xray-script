@@ -12,7 +12,7 @@
     "multiple_values": "Multiple values separated by commas"
   },
   "main": {
-    "not_support": "Current script configuration type is not SNI, this feature is not available",
+    "sni_setup_hint": "SNI Configuration is for existing SNI deployments. To enable SNI, choose: 1. Update Configuration → 6. SNI Split Composite.",
     "handler_failed": "Operation failed; exited safely to avoid configuration or environment contamination"
   },
   "menu": {
@@ -98,7 +98,7 @@
       "option6": "Language",
       "info1": "Full config update",
       "info2": "Manage blocking or WARP routing",
-      "info3": "Includes Nginx update, domain change, web config",
+      "info3": "Manage an existing SNI deployment: update Nginx, change domains or web settings",
       "info4": "(Non-SNI) Change Xray listen port and restart service",
       "info5": "geodata provided by  https://github.com/Loyalsoldier/v2ray-rules-dat "
     },

@@ -52,6 +52,7 @@
 3. Before using SNI configuration, do not enable CDN protection, otherwise SSL issuance may fail.
 4. For upstream/downstream separation details, see [XHTTP: Beyond REALITY][XHTTP] and [xhttp 五合一配置][xhttp 五合一配置].
 5. If you encounter 【Could not get nonce, let's try again】 while issuing certificates with SNI, check the [ZeroSSL status page](https://status.zerossl.com/). Most likely ZeroSSL 【Free ACME Service】 is in 【Service disruption】 or 【Service outage】.
+6. To enable SNI, choose **Manage Configuration → Update Configuration → SNI Split Composite**. For a fresh setup, you can also choose **Full Installation → Custom Configuration**, pick an Xray version, and then select SNI. **SNI Configuration** is only for managing an existing SNI deployment.
 
 ## Changelog
 

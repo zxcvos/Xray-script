@@ -51,6 +51,7 @@
 3. 使用 SNI 配置前，请不要开启 CDN 保护，不然无法正常申请 SSL 证书。
 4. 上下行分离详情请看 [XHTTP: Beyond REALITY][XHTTP] 与 [xhttp 五合一配置][xhttp 五合一配置] 了解。
 5. 使用 SNI 获取证书时遇到 【Could not get nonce, let's try again】 请查看 [ZeroSSL 状态页](https://status.zerossl.com/)，大概率是 ZeroSSL 的【Free ACME Service】处于 【Service disruption】或【Service outage】状态。
+6. 启用 SNI：选择「管理配置 → 更新配置 → SNI分流复合配置」。首次安装也可选择「完整安装 → 自定义配置」，选定 Xray 版本后再选择 SNI。「SNI 配置管理」只用于管理已有的 SNI 部署。
 
 ## 更新日志
 

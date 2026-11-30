@@ -12,7 +12,7 @@
     "multiple_values": "多个值请用英文逗号分隔"
   },
   "main": {
-    "not_support": "当前脚本配置类型不是 SNI ，无法使用该功能",
+    "sni_setup_hint": "SNI 配置管理仅用于已启用 SNI 的部署。如需启用，请选择：1. 更新配置 → 6. SNI分流复合配置。",
     "handler_failed": "操作执行失败，已安全退出以避免污染配置或环境"
   },
   "menu": {
@@ -98,7 +98,7 @@
       "option6": "设置语言",
       "info1": "更新配置功能为整个配置的更新",
       "info2": "管理屏蔽或 WARP 分流",
-      "info3": "包含 Nginx 更新，修改域名，修改 Web 配置等",
+      "info3": "仅管理已有的 SNI 配置：更新 Nginx、修改域名或 Web 配置等",
       "info4": "(非 SNI 配置) 修改 Xray 监听端口，并自动重启服务",
       "info5": "geodata 由 https://github.com/Loyalsoldier/v2ray-rules-dat  提供"
     },
