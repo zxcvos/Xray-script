@@ -222,6 +222,7 @@ function cmd_exists() {
 #           4. 将验证通过的输入存储到 CONFIG_DATA 关联数组中。
 # 参数:
 #   $1: 配置项名称 (对应 read.sh 的参数，如 port, uuid, domain 等)
+#   $2: 另一侧的 SNI 域名（仅 domain / cdn 使用，可省略）
 # 返回值: 无 (直接修改全局变量 CONFIG_DATA)
 # =============================================================================
 function exec_read() {
@@ -276,7 +277,12 @@ function exec_read() {
             result="${result:-Y}"
             ;;
         domain | cdn)
-            # 验证域名或 CDN 域名
+            # 两个域名必须能在 Nginx 的 SNI map 中指向不同的后端。
+            if sni_domains_conflict "${result}" "${2:-}"; then
+                printf '%b[%s]%b %s\n' "${YELLOW}" "$(jq -r '.title.warn' <<<"${I18N_DATA}")" "${NC}" \
+                    "$(jq -r '.handler.sni.duplicate_domain' <<<"${I18N_DATA}")" >&2
+                continue
+            fi
             exec_check '--dns' "${result}" || continue
             # 如果是 'domain' 选项，同时设置 CONFIG_DATA['target']
             [[ "$1" == 'domain' ]] && CONFIG_DATA['target']="${result}"
@@ -314,6 +320,12 @@ function exec_read() {
     done
     # 将最终的用户输入结果存储到 CONFIG_DATA 关联数组中
     CONFIG_DATA["$1"]="${result}"
+}
+
+function sni_domains_conflict() {
+    local LC_ALL=C # Nginx compares ASCII domain names case-insensitively.
+    local domain="${1%.}" peer="${2%.}"
+    [[ -n "${domain}" && "${domain,,}" == "${peer,,}" ]]
 }
 
 # =============================================================================
@@ -1153,7 +1165,7 @@ function handler_read_xray_config() {
         # 如果 CA 邮箱为空，则读取邮箱
         [[ -z "${CA_EMAIL}" ]] && exec_read 'email'
         exec_read 'domain' # 读取域名
-        exec_read 'cdn'    # 读取 CDN
+        exec_read 'cdn' "${CONFIG_DATA['domain']}" # 不得与本次输入的 REALITY 域名相同
         ;;
     esac
     # 根据配置标签读取特定参数 (第四部分)
@@ -1930,14 +1942,20 @@ function handler_change_domain() {
     local stop_cert_service="${2:-y}"
     # 从脚本配置中获取旧域名
     local old_domain="$(echo "${SCRIPT_CONFIG}" | jq -r --arg key "${target_domain}" '.nginx[$key]')"
-    ensure_nginx_support_files || _error "failed to sync nginx support files"
+    local peer_key='domain' peer_domain
+    [[ "${target_domain}" == 'domain' ]] && peer_key='cdn'
+    peer_domain=$(jq -r --arg key "${peer_key}" '.nginx[$key] // empty' <<<"${SCRIPT_CONFIG}")
     # 如果 CONFIG_DATA 中没有新域名，且 stop_cert_service 为 "y"，则读取用户输入
     if [[ -z "${CONFIG_DATA["${target_domain}"]}" && "${stop_cert_service}" == "y" ]]; then
         [[ "${old_domain}" ]] && exec_read 'only-change-domain'
-        exec_read "${target_domain}"
+        exec_read "${target_domain}" "${peer_domain}"
     else
         CONFIG_DATA["${target_domain}"]="${old_domain}"
     fi
+    if sni_domains_conflict "${CONFIG_DATA["${target_domain}"]}" "${peer_domain}"; then
+        _error "$(jq -r '.handler.sni.duplicate_domain' <<<"${I18N_DATA}")"
+    fi
+    ensure_nginx_support_files || _error "failed to sync nginx support files"
     # 备份旧域名的 Nginx 配置文件
     [[ -e ${NGINX_CONFIG_DIR}/modules-enabled/stream.conf ]] && cp -f ${NGINX_CONFIG_DIR}/modules-enabled/stream.conf ${SCRIPT_CONFIG_DIR}/stream.conf
     if [[ -e ${NGINX_CONFIG_DIR}/sites-available/${old_domain}.conf ]]; then

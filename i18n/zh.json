@@ -177,7 +177,8 @@
       "syncing": "正在同步自定义站点配置"
     },
     "sni": {
-      "port_guard_fail": "SNI 初始化已停止：必需端口检查未通过"
+      "port_guard_fail": "SNI 初始化已停止：必需端口检查未通过",
+      "duplicate_domain": "REALITY 域名与 CDN 域名不能相同。"
     }
   },
   "read": {

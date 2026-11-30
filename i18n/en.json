@@ -177,7 +177,8 @@
       "syncing": "Syncing custom site configuration"
     },
     "sni": {
-      "port_guard_fail": "SNI initialization stopped: required port check failed"
+      "port_guard_fail": "SNI initialization stopped: required port check failed",
+      "duplicate_domain": "The REALITY and CDN domains must be different."
     }
   },
   "read": {
