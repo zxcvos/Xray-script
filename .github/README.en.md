@@ -69,6 +69,8 @@
    5. Editing only the upstream target skips certificate re-issuance; changing the domain issues the new certificate first and then switches over with rollback on failure; deleting a site also removes the site config, symlink, renew record, and certificate directory.
    6. A custom site domain must not duplicate `domain`, `cdn`, or another custom site domain; CA switching and "force renew all certificates" also cover custom site domains.
    7. Custom sites are "pure reverse proxy sites". They do not include Xray `xhttp/grpc` paths and are not managed by the Cloudreve integration; the proxy layer does not inject an extra `Content-Security-Policy`, so CSP should be controlled by the upstream application.
+4. v2026.11.30 fixes `@: unknown option -- -` when installing or updating Xray (#66, #68). Upgrades preserve the existing Xray systemd service configuration, and fresh SNI installations work with the upstream installer's default non-root account.
+   1. If Xray-script is already installed, run it again, accept the script update, and then retry the Xray install or update. You do not need to uninstall your existing setup.
 
 ## Share Links
 
