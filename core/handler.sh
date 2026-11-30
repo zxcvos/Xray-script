@@ -1616,7 +1616,7 @@ function handler_traffic() {
 #           4. 如果存在则移除，如果不存在则添加，并立即执行一次更新。
 # 参数:
 #   $1: IS_QUICK - 是否为快速模式 (1 表示是, 0 表示否)，默认为 0
-# 返回值: 无 (通过 crontab 命令管理任务，调用 geodata.sh 执行更新)
+# 返回值: 定时任务设置或 GeoData 更新失败时返回非零状态。
 # =============================================================================
 function handler_geodata_cron() {
     local IS_QUICK="${1:-0}" # 获取快速模式参数，默认为 0
@@ -1624,26 +1624,26 @@ function handler_geodata_cron() {
     local XRAY_STATUS="$(echo "${SCRIPT_CONFIG}" | jq -r '.xray.version')"
     # 如果 Xray 已安装
     if ! [[ -z "${XRAY_STATUS}" ]]; then
-        # 如果是快速模式
+        # 非快速模式下，已有定时任务时执行关闭操作。
         if (("${IS_QUICK}" == 0)) && crontab -l | grep -q "${GEODATA_PATH}"; then
             # 移除现有的 GeoData Cron 任务
-            crontab -l | grep -v "${GEODATA_PATH}" | crontab -
+            crontab -l | grep -v "${GEODATA_PATH}" | crontab - || return
             # 打印关闭 Cron 任务的提示
             echo -e "${GREEN}[$(echo "$I18N_DATA" | jq -r '.title.tip')] ${NC}$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.geodata.close_cron")" >&2
         else
             # 设置 geodata.sh 脚本为可执行
-            chmod a+x "${GEODATA_PATH}"
+            chmod a+x "${GEODATA_PATH}" || return
             # 添加新的 GeoData Cron 任务 (每天 6:30 执行)
             (
                 crontab -l 2>/dev/null
                 echo "30 6 * * * ${GEODATA_PATH} >/dev/null 2>&1"
-            ) | awk '!x[$0]++' | crontab -
+            ) | awk '!x[$0]++' | crontab - || return
+            # 定时任务已启用，与本次下载结果无关。
+            echo -e "${GREEN}[$(echo "$I18N_DATA" | jq -r '.title.tip')] ${NC}$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.geodata.open_cron")" >&2
             # 打印开启 Cron 任务的提示
             echo -e "${GREEN}[$(echo "$I18N_DATA" | jq -r '.title.tip')] ${NC}$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.geodata.update")" >&2
             # 立即执行一次 GeoData 更新
-            ${GEODATA_PATH}
-            # 打印已开启 Cron 任务的提示
-            echo -e "${GREEN}[$(echo "$I18N_DATA" | jq -r '.title.tip')] ${NC}$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.geodata.open_cron")" >&2
+            "${GEODATA_PATH}"
         fi
     fi
 }
@@ -2160,7 +2160,7 @@ function handler_quick_install() {
     add_rule "cn-ip" "ip" "geoip:cn" "block" "after" "private-ip"
     add_rule "ad-domain" "domain" "geosite:category-ads-all" "block"
     # 更新 GeoData 并设置 Cron 任务 (快速模式)
-    handler_geodata_cron 1
+    handler_geodata_cron 1 || return
     # 重启 Xray 服务
     handler_restart || return
     # 显示分享链接
