@@ -158,7 +158,10 @@
       "mkcp_config_failed": "Could not validate the new-style mKCP configuration. Check the core version, GeoData, and configuration. The existing node configuration was not changed."
     },
     "warp": {
-      "status": "WARP PROXY is disabled, unable to add WARP routing"
+      "status": "WARP PROXY is disabled, unable to add WARP routing",
+      "container_ip_failed": "Could not read the WARP container's IPv4 address. Check Docker and the container status.",
+      "config_failed": "The Xray configuration did not pass WARP validation. Check the core, GeoData, and outbounds.",
+      "custom_legacy": "This core no longer reads settings.servers for the WARP SOCKS outbound. Migrate the custom settings manually first."
     },
     "geodata": {
       "close_cron": "Successfully stopped geodata auto-update task",

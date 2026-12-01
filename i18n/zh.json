@@ -158,7 +158,10 @@
       "mkcp_config_failed": "新式 mKCP 配置未通过校验，请检查核心版本、GeoData 和配置。现有节点配置未改动。"
     },
     "warp": {
-      "status": "WARP PROXY 没有开启，无法添加 WARP 分流"
+      "status": "WARP PROXY 没有开启，无法添加 WARP 分流",
+      "container_ip_failed": "无法读取 WARP 容器的 IPv4 地址，请检查 Docker 和容器状态。",
+      "config_failed": "WARP 的 Xray 配置未通过校验，请检查核心、GeoData 和出站配置。",
+      "custom_legacy": "当前核心不再读取 WARP SOCKS 出站的 settings.servers，请先手动迁移自定义设置。"
     },
     "geodata": {
       "close_cron": "成功停止 geodata 自动更新任务",

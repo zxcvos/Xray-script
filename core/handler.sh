@@ -1243,19 +1243,16 @@ function handler_xray_config() {
     esac
     # 处理 WARP 状态
     if [[ ${WARP_STATUS} -eq 1 ]]; then
-        # 获取 WARP 容器 IP
-        local container_ip="$(exec_docker '--obtain-container-ip')"
-        # 构造 WARP Socks 出站配置 JSON
-        local socks_config='[{"tag":"warp","protocol":"socks","settings":{"servers":[{"address":"'"${container_ip}"'","port":40001}]}}]'
-        # 将 WARP 出站配置添加到 Xray 配置中
-        XRAY_CONFIG=$(echo "${XRAY_CONFIG}" | jq --argjson socks_config "${socks_config}" '.outbounds += $socks_config')
+        add_warp_outbound || return
     fi
     if [[ "${mkcp_encrypted}" == 'y' ]]; then
-        xray run -test -format json -c stdin: <<<"${XRAY_CONFIG}" >/dev/null 2>&1 \
+        xray_accepts_json "${XRAY_CONFIG}" \
             || _error "$(jq -r '.handler.xray.mkcp_config_failed' <<<"${I18N_DATA}")"
         if [[ "${1:-}" == 'sni' ]]; then
             handler_sni_config || return
         fi
+    elif [[ ${WARP_STATUS} -eq 1 ]]; then
+        validate_warp_xray_config || return
     fi
     # 获取更新后的路由规则
     XRAY_RULES="$(echo "${XRAY_CONFIG}" | jq '.routing.rules')"
@@ -1668,6 +1665,7 @@ function handler_install() {
     local force_install="${2:-n}"
     local profile="${3:-}"
     local version installer
+    local migrate_warp='n' restart_xray='n'
     local -a install_args=(install)
 
     if cmd_exists 'xray' || [[ -f '/etc/systemd/system/xray.service' ]]; then
@@ -1688,12 +1686,24 @@ function handler_install() {
         require_mkcp_version "${version}"
         # 升级既有核心时，不让安装器提前重启仍使用旧配置的进程。
         install_args+=(--manually-restart-later)
+    elif cmd_exists 'xray' && warp_is_enabled; then
+        install_args+=(--manually-restart-later)
+        migrate_warp='y'
+        if systemctl -q is-active xray; then
+            restart_xray='y'
+        fi
     fi
     installer="$(curl -fsSL https://raw.githubusercontent.com/XTLS/Xray-install/main/install-release.sh)" \
         || _error "failed to download Xray installer"
     [[ -n "${installer//[[:space:]]/}" ]] || _error "empty Xray installer"
     bash -c "${installer}" @ "${install_args[@]}" --version "${version}" || return
 
+    if [[ "${migrate_warp}" == 'y' ]]; then
+        prepare_warp_config || return
+        if [[ "${restart_xray}" == 'y' ]]; then
+            systemctl -q restart xray || return
+        fi
+    fi
     SCRIPT_CONFIG="$(jq --arg version "${version}" '.xray.version = $version' <<<"${SCRIPT_CONFIG}")" || return
     persist_script_config
 }
@@ -1725,7 +1735,10 @@ function handler_purge() {
 # =============================================================================
 function handler_start() {
     # 检查 Xray 服务是否活跃，如果不活跃则启动
-    systemctl -q is-active xray || systemctl -q start xray
+    if ! systemctl -q is-active xray; then
+        prepare_warp_config || return
+        systemctl -q start xray || return
+    fi
     # 检查 Xray 服务是否已启用，如果未启用则启用
     systemctl -q is-enabled xray || systemctl -q enable xray
 }
@@ -1758,6 +1771,7 @@ function handler_stop() {
 # 返回值: 无 (通过 systemctl 命令执行操作)
 # =============================================================================
 function handler_restart() {
+    prepare_warp_config || return
     # systemctl restart 也会启动尚未运行的服务。
     systemctl -q restart xray || return
     # 检查 Xray 服务是否已启用，如果未启用则启用
@@ -1843,6 +1857,83 @@ function handler_docker() {
     fi
 }
 
+function warp_is_enabled() {
+    jq -e '.xray.warp == 1 or .xray.warp == "1"' <<<"${SCRIPT_CONFIG}" >/dev/null
+}
+
+function xray_accepts_json() {
+    xray run -test -format json -c stdin: <<<"$1" >/dev/null 2>&1
+}
+
+function validate_warp_xray_config() {
+    xray_accepts_json "${XRAY_CONFIG}" \
+        || _error "$(jq -r '.handler.warp.config_failed' <<<"${I18N_DATA}")"
+}
+
+# 选择当前二进制真正支持的格式，而不是依赖脚本记录的版本号。
+# 上游 #7505 删除旧 servers 格式；较老核心只认识 servers。
+function format_warp_outbound() {
+    local address="${1:-}" probe format='legacy'
+    probe="$(jq -nc '{outbounds: [{protocol: "socks", settings: {address: "127.0.0.1", port: 40001}}]}')" || return
+    if xray_accepts_json "${probe}"; then
+        format='flat'
+    fi
+    XRAY_CONFIG="$(jq -e --arg format "${format}" --arg address "${address}" '
+        def settings($endpoint):
+            if $format == "flat" then $endpoint else {servers: [$endpoint]} end;
+        def simple_endpoint:
+            type == "object" and keys == ["address", "port"]
+            and (.address | type == "string" and length > 0)
+            and (.port | type == "number" and . == floor and . >= 1 and . <= 65535);
+        if $address != "" then
+            if any(.outbounds[]?; .tag == "warp") then error("duplicate warp outbound")
+            else .outbounds += [{tag: "warp", protocol: "socks", settings: settings({address: $address, port: 40001})}]
+            end
+        elif ([.outbounds[]? | select(.tag == "warp")] | length) == 1 then
+            # 只转换脚本生成的单端点格式，不丢弃自定义字段或认证参数。
+            (.outbounds[] | select(.tag == "warp" and .protocol == "socks") | .settings) |= (
+                if type == "object" and keys == ["servers"]
+                    and (.servers | type == "array" and length == 1 and (.[0] | simple_endpoint))
+                then settings(.servers[0])
+                elif simple_endpoint then settings(.)
+                else . end
+            )
+        else . end
+    ' <<<"${XRAY_CONFIG}")" || _error "$(jq -r '.handler.warp.config_failed' <<<"${I18N_DATA}")"
+
+    if [[ "${format}" == 'flat' ]] && jq -e 'any(.outbounds[]?;
+        .tag == "warp" and .protocol == "socks"
+        and (.settings | objects | has("servers") and (.address | type != "string" or length == 0))
+    )' <<<"${XRAY_CONFIG}" >/dev/null; then
+        # 删除 servers 的核心会静默忽略这个字段，即使 run -test 成功也无法连接。
+        # 给 servers 传入错误类型：仍识别该字段的核心会拒绝，忽略它的核心会接受。
+        probe="$(jq -c '.outbounds[0].settings.servers = false' <<<"${probe}")" || return
+        if xray_accepts_json "${probe}"; then
+            _error "$(jq -r '.handler.warp.custom_legacy' <<<"${I18N_DATA}")"
+        fi
+    fi
+}
+
+function add_warp_outbound() {
+    local container_ip
+    if ! container_ip="$(exec_docker '--obtain-container-ip')" || [[ ! "${container_ip}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+        _error "$(jq -r '.handler.warp.container_ip_failed' <<<"${I18N_DATA}")"
+    fi
+    format_warp_outbound "${container_ip}"
+}
+
+function prepare_warp_config() {
+    warp_is_enabled || return 0
+    local current_config
+    current_config="$(jq -e '.' "${XRAY_CONFIG_PATH}")" || return
+    XRAY_CONFIG="${current_config}"
+    format_warp_outbound || return
+    validate_warp_xray_config || return
+    if [[ "${XRAY_CONFIG}" != "${current_config}" ]]; then
+        printf '%s\n' "${XRAY_CONFIG}" >"${XRAY_CONFIG_PATH}" || return
+    fi
+}
+
 # =============================================================================
 # 函数名称: handler_warp
 # 功能描述: 管理 WARP (WireGuard) 配置。
@@ -1860,28 +1951,26 @@ function handler_warp() {
     # 从脚本配置中读取当前 WARP 状态
     local WARP_STATUS="$(echo "${SCRIPT_CONFIG}" | jq -r '.xray.warp')"
     # 从 Xray 配置文件加载配置
-    XRAY_CONFIG="$(jq '.' "${XRAY_CONFIG_PATH}")"
+    XRAY_CONFIG="$(jq -e '.' "${XRAY_CONFIG_PATH}")" || return
     # 如果 WARP 已启用 (状态为 1)
     if [[ ${WARP_STATUS} -eq 1 ]]; then
         WARP_STATUS=0 # 设置状态为禁用
-        # 调用 docker.sh 禁用 WARP 容器
-        exec_docker '--disable-warp'
         # 从 Xray 配置中删除 WARP 出站和相关路由规则
-        XRAY_CONFIG=$(echo "${XRAY_CONFIG}" | jq 'del(.outbounds[] | select(.tag == "warp")) | del(.routing.rules[] | select(.outboundTag == "warp"))')
+        XRAY_CONFIG="$(jq 'del(.outbounds[]? | select(.tag == "warp")) | del(.routing.rules[]? | select(.outboundTag == "warp"))' <<<"${XRAY_CONFIG}")" || return
+        validate_warp_xray_config || return
+        exec_docker '--disable-warp'
     else
         WARP_STATUS=1 # 设置状态为启用
         # 调用 docker.sh 构建并启用 WARP 容器
         exec_docker '--build-warp'
-        local container_ip="$(exec_docker '--enable-warp')" # 获取 WARP 容器 IP
-        # 构造 WARP Socks 出站配置 JSON
-        local socks_config='[{"tag":"warp","protocol":"socks","settings":{"servers":[{"address":"'"${container_ip}"'","port":40001}]}}]'
-        # 将 WARP 出站配置添加到 Xray 配置中
-        XRAY_CONFIG=$(echo "${XRAY_CONFIG}" | jq --argjson socks_config "${socks_config}" '.outbounds += $socks_config')
+        exec_docker '--enable-warp' >/dev/null
+        add_warp_outbound || return
+        validate_warp_xray_config || return
     fi
     # 更新脚本配置中的 WARP 状态
-    SCRIPT_CONFIG=$(echo "${SCRIPT_CONFIG}" | jq --arg warp "${WARP_STATUS}" '.xray.warp = $warp')
+    SCRIPT_CONFIG="$(jq --arg warp "${WARP_STATUS}" '.xray.warp = $warp | if $warp == "0" then del(.rules[]? | select(.outboundTag == "warp")) else . end' <<<"${SCRIPT_CONFIG}")" || return
     # 将更新后的脚本配置和 Xray 配置写入文件
-    echo "${SCRIPT_CONFIG}" >"${SCRIPT_CONFIG_PATH}" && sleep 2
+    persist_script_config || return
     echo "${XRAY_CONFIG}" >"${XRAY_CONFIG_PATH}" && sleep 2
 }
 

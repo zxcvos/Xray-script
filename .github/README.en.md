@@ -60,6 +60,10 @@ A script update does not automatically rewrite existing mKCP nodes or their lega
 5. If you encounter 【Could not get nonce, let's try again】 while issuing certificates with SNI, check the [ZeroSSL status page](https://status.zerossl.com/). Most likely ZeroSSL 【Free ACME Service】 is in 【Service disruption】 or 【Service outage】.
 6. To enable SNI, choose **Manage Configuration → Update Configuration → SNI Split Composite**. For a fresh setup, you can also choose **Full Installation → Custom Configuration**, pick an Xray version, and then select SNI. **SNI Configuration** is only for managing an existing SNI deployment.
 
+### WARP SOCKS outbound compatibility
+
+The script prefers flat SOCKS outbound settings (`settings.address` / `settings.port`) when the installed Xray-core supports them and keeps `settings.servers` for older cores. When you start, restart, or upgrade Xray from the script menu, it validates and converts the standard WARP outbound as needed, preserving the container address, port, and routing rules. There is no need to reset the WARP container. Custom SOCKS settings are not rewritten; migrate them manually if the new core no longer accepts the old format ([Xray-core #7505](https://github.com/XTLS/Xray-core/pull/7505)).
+
 ### Upgrading an older SNI Nginx configuration
 
 After a script update, the installer checks the templates under `/usr/local/nginx/conf/` before opening the menu ([#45](https://github.com/zxcvos/Xray-script/issues/45)). It migrates only byte-for-byte matches of the templates shipped with older versions: `conf.d/redirect.conf` and `conf.d/restrict.conf` are checked together to fix HTTP-01 routing, while `web/cloudreve.conf` is migrated independently to fix the upstream Host for HTTP/3 requests.

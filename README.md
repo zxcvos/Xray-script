@@ -59,6 +59,10 @@
 5. 使用 SNI 获取证书时遇到 【Could not get nonce, let's try again】 请查看 [ZeroSSL 状态页](https://status.zerossl.com/)，大概率是 ZeroSSL 的【Free ACME Service】处于 【Service disruption】或【Service outage】状态。
 6. 启用 SNI：选择「管理配置 → 更新配置 → SNI分流复合配置」。首次安装也可选择「完整安装 → 自定义配置」，选定 Xray 版本后再选择 SNI。「SNI 配置管理」只用于管理已有的 SNI 部署。
 
+### WARP SOCKS 出站兼容性
+
+脚本优先使用当前 Xray-core 支持的扁平 SOCKS 出站（`settings.address` / `settings.port`），旧核心则继续使用 `settings.servers`。脚本会在通过菜单启动、重启或升级核心时校验并转换已有的标准 WARP 出站，保留容器地址、端口和分流规则，无需重置 WARP 容器。此转换不改写自定义 SOCKS 设置；如果新核心不再接受旧格式（[Xray-core #7505](https://github.com/XTLS/Xray-core/pull/7505)），请先手动迁移这些设置。
+
 ### 升级旧版 SNI 的 Nginx 配置
 
 更新脚本后，安装脚本会在进入菜单前检查 `/usr/local/nginx/conf/` 中的旧模板（[#45](https://github.com/zxcvos/Xray-script/issues/45)）。只迁移与历史发布版本逐字节一致的文件：`conf.d/redirect.conf` 和 `conf.d/restrict.conf` 成组检查，修复 HTTP-01 验证路径；`web/cloudreve.conf` 单独迁移，修复 HTTP/3 反代到 Cloudreve 时的 Host。
