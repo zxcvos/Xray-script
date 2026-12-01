@@ -591,6 +591,9 @@ function main() {
         echo "${SCRIPT_CONFIG}" >"${SCRIPT_CONFIG_PATH}" && sleep 2
     fi
 
+    # 脚本更新后迁移原版旧模板；失败已由处理器报告，仍允许进入菜单排查。
+    bash "${CORE_DIR}/handler.sh" --migrate-nginx-templates || true
+
     # 启动主脚本，并传递快速安装选项
     bash "${CORE_DIR}/main.sh" "${QUICK_INSTALL}"
 }

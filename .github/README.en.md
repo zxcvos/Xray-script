@@ -54,6 +54,19 @@
 5. If you encounter 【Could not get nonce, let's try again】 while issuing certificates with SNI, check the [ZeroSSL status page](https://status.zerossl.com/). Most likely ZeroSSL 【Free ACME Service】 is in 【Service disruption】 or 【Service outage】.
 6. To enable SNI, choose **Manage Configuration → Update Configuration → SNI Split Composite**. For a fresh setup, you can also choose **Full Installation → Custom Configuration**, pick an Xray version, and then select SNI. **SNI Configuration** is only for managing an existing SNI deployment.
 
+### Upgrading an older SNI Nginx configuration
+
+After a script update, the installer checks the templates under `/usr/local/nginx/conf/` before opening the menu ([#45](https://github.com/zxcvos/Xray-script/issues/45)). It migrates only byte-for-byte matches of the templates shipped with older versions: `conf.d/redirect.conf` and `conf.d/restrict.conf` are checked together to fix HTTP-01 routing, while `web/cloudreve.conf` is migrated independently to fix the upstream Host for HTTP/3 requests.
+
+- Customized files and symlinks are not overwritten. If either HTTP template is customized, missing, or symlinked, both are left in place. If the script reports that it skipped the pair, compare the deployed files with the current templates manually.
+- The installer backs up the templates and runs `nginx -t` before reloading a running Nginx. If validation or reload fails, it rolls back and reports the backup directory if recovery is incomplete. It does not start a stopped Nginx, issue or renew certificates, or migrate the Cloudreve database.
+
+To retry manually, run from the script directory as root:
+
+```bash
+bash core/handler.sh --migrate-nginx-templates
+```
+
 ### Troubleshooting SNI certificate renewal
 
 ZeroSSL is the default CA. Its certificates are requested with OCSP Must-Staple, and Nginx enables OCSP stapling. A failed ZeroSSL order does not cause an automatic CA switch. Let's Encrypt no longer provides OCSP responses and is available only by explicit selection. If an older installation already switched to Let's Encrypt, the update leaves that choice intact; select ZeroSSL in SNI Configuration if you need OCSP stapling.

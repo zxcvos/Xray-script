@@ -328,6 +328,10 @@ function issue_certificate() (
 
     # 在同一文件系统上准备独立的备份与临时配置，不直接截断原配置。
     local nginx_conf="${NGINX_CONFIG_PATH}/nginx.conf"
+    local nginx_config_fd
+    if ! { exec {nginx_config_fd}<"${NGINX_CONFIG_PATH}" && flock -n "${nginx_config_fd}"; }; then
+        print_error "$(jq -r '.ssl.issue.fail_lock_nginx' <<<"${I18N_DATA}")"
+    fi
     local nginx_workdir nginx_conf_bak nginx_conf_tmp
     local nginx_conf_replaced=0 nginx_service_touched=0 nginx_was_active=0
     if systemctl is-active --quiet nginx; then

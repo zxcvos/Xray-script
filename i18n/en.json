@@ -164,7 +164,12 @@
     },
     "nginx": {
       "close_cron": "Successfully stopped nginx auto-update task",
-      "open_cron": "Successfully started nginx auto-update task"
+      "open_cron": "Successfully started nginx auto-update task",
+      "migration_http_skipped": "Skipped legacy HTTP template migration: redirect.conf or restrict.conf is customized, missing, or symlinked. Compare the deployed files with the current templates manually.",
+      "migration_lock_failed": "Could not lock the Nginx configuration directory. Retry after any ongoing issuance or migration completes.",
+      "migration_failed": "Legacy Nginx template migration did not complete; the original configuration was left unchanged or restored.",
+      "migration_restore_failed": "Could not fully restore the Nginx configuration or running state. Check the migration backup directory:",
+      "migration_success": "Migrated unmodified legacy Nginx templates."
     },
     "custom_sites": {
       "empty": "No custom sites configured",
@@ -419,7 +424,8 @@
       "letsencrypt_retry": "Let's Encrypt certificate attempt ${attempt}...",
       "letsencrypt_fail": "Certificate issuance failed. Please check firewall and configuration.",
       "fail_zerossl": "ZeroSSL ECC certificate issuance failed. The configured CA has not changed; see the acme.sh output above.",
-      "fail_install_cert": "Failed to install certificate."
+      "fail_install_cert": "Failed to install certificate.",
+      "fail_lock_nginx": "Could not lock the Nginx configuration directory. Retry after any ongoing issuance or template migration completes."
     },
     "acme": {
       "retry_after": "acme.sh stopped waiting for a CA order because its Retry-After delay was too long. This does not by itself indicate a failed HTTP-01 request. Check the CA's status before retrying."

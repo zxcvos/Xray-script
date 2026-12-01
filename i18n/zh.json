@@ -164,7 +164,12 @@
     },
     "nginx": {
       "close_cron": "成功停止 nginx 自动更新任务",
-      "open_cron": "成功开启 nginx 自动更新任务"
+      "open_cron": "成功开启 nginx 自动更新任务",
+      "migration_http_skipped": "跳过旧版 HTTP 模板迁移：redirect.conf 或 restrict.conf 已自定义、缺失或为符号链接。请手动对照新版模板检查。",
+      "migration_lock_failed": "无法锁定 Nginx 配置目录。请等待正在执行的签发或迁移完成后重试。",
+      "migration_failed": "旧版 Nginx 模板迁移未完成；原有配置未改动或已恢复。",
+      "migration_restore_failed": "无法完整恢复 Nginx 配置或运行状态，请检查迁移备份目录：",
+      "migration_success": "已迁移原版旧 Nginx 模板。"
     },
     "custom_sites": {
       "empty": "当前没有自定义站点",
@@ -419,7 +424,8 @@
       "letsencrypt_retry": "Let's Encrypt 第 ${attempt} 次申请证书...",
       "letsencrypt_fail": "证书申请失败，请检查防火墙与配置。",
       "fail_zerossl": "ZeroSSL ECC 证书签发失败，未切换 CA。请查看上方 acme.sh 日志。",
-      "fail_install_cert": "安装证书失败。"
+      "fail_install_cert": "安装证书失败。",
+      "fail_lock_nginx": "无法锁定 Nginx 配置目录。请等待正在执行的签发或模板迁移完成后重试。"
     },
     "acme": {
       "retry_after": "CA 返回的 Retry-After 时间过长，acme.sh 已停止等待订单。此错误本身不代表 HTTP-01 回源失败。请先检查 CA 状态，再决定是否重试。"

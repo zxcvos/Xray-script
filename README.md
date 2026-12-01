@@ -53,6 +53,19 @@
 5. 使用 SNI 获取证书时遇到 【Could not get nonce, let's try again】 请查看 [ZeroSSL 状态页](https://status.zerossl.com/)，大概率是 ZeroSSL 的【Free ACME Service】处于 【Service disruption】或【Service outage】状态。
 6. 启用 SNI：选择「管理配置 → 更新配置 → SNI分流复合配置」。首次安装也可选择「完整安装 → 自定义配置」，选定 Xray 版本后再选择 SNI。「SNI 配置管理」只用于管理已有的 SNI 部署。
 
+### 升级旧版 SNI 的 Nginx 配置
+
+更新脚本后，安装脚本会在进入菜单前检查 `/usr/local/nginx/conf/` 中的旧模板（[#45](https://github.com/zxcvos/Xray-script/issues/45)）。只迁移与历史发布版本逐字节一致的文件：`conf.d/redirect.conf` 和 `conf.d/restrict.conf` 成组检查，修复 HTTP-01 验证路径；`web/cloudreve.conf` 单独迁移，修复 HTTP/3 反代到 Cloudreve 时的 Host。
+
+- 不覆盖自定义配置或符号链接。如果 HTTP 模板中任一文件被修改、缺失或是符号链接，整组跳过。收到提示时，请手动对照新版模板检查。
+- 备份并替换模板后先运行 `nginx -t`，通过后才重载正在运行的 Nginx。若校验或重载失败，脚本会回滚；无法完整恢复时会提示备份目录。迁移不会启动已停止的 Nginx、签发或续签证书，也不会迁移 Cloudreve 数据库。
+
+如需手动重试，在脚本目录以 root 执行：
+
+```bash
+bash core/handler.sh --migrate-nginx-templates
+```
+
 ### 排查 SNI 证书续签
 
 ZeroSSL 是默认 CA，签发保留 OCSP Must-Staple，Nginx 启用 OCSP 装订。ZeroSSL 订单失败时，脚本不会自动切换 CA。Let's Encrypt 已停止提供 OCSP 响应，只在手动选择时使用。若旧版本已将 CA 切换到 Let's Encrypt，新版本不会擅自更改；需要 OCSP 装订时，请在 SNI 配置管理中手动切回 ZeroSSL。

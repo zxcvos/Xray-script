@@ -435,6 +435,130 @@ function ensure_nginx_support_files() {
     sync_missing_nginx_support_dir "${CONFIG_DIR}/nginx/conf/nginxconfig.io" "${NGINX_CONFIG_DIR}/nginxconfig.io" || return 1
 }
 
+# 只识别原样发布的文件，不迁移自定义配置或符号链接。
+function nginx_template_state() {
+    local relative="$1" old_digest="$2" digest
+    local path="${NGINX_CONFIG_DIR}/${relative}"
+    if [[ -f "${path}" && ! -L "${path}" && ! -L "${path%/*}" ]]; then
+        if cmp -s -- "${path}" "${CONFIG_DIR}/nginx/conf/${relative}"; then
+            echo 'current'
+            return
+        fi
+        digest="$(sha256sum <"${path}")" || return 1
+        if [[ "${digest%% *}" == "${old_digest}" ]]; then
+            echo 'legacy'
+            return
+        fi
+    fi
+    echo 'other'
+}
+
+function finish_nginx_template_migration() {
+    local status="$1" relative name path restore_failed=0
+
+    if (( status != 0 )); then
+        for relative in "${replaced[@]}"; do
+            name="${relative##*/}"
+            path="${NGINX_CONFIG_DIR}/${relative}"
+            if [[ ! -L "${path}" && ! -L "${path%/*}" ]]; then
+                cmp -s -- "${workdir}/${name}.bak" "${path}" && continue
+                if cmp -s -- "${source_dir}/${relative}" "${path}" &&
+                    cp -p -- "${workdir}/${name}.bak" "${workdir}/${name}.restore" &&
+                    mv -fT -- "${workdir}/${name}.restore" "${path}"; then
+                    continue
+                fi
+            fi
+            restore_failed=1
+        done
+        if (( ! restore_failed && reload_attempted )); then
+            nginx -t -c "${nginx_conf}" && systemctl reload nginx || restore_failed=1
+        fi
+        if (( restore_failed )); then
+            printf '%s %s\n' "$(jq -r '.handler.nginx.migration_restore_failed' <<<"${I18N_DATA}")" "${workdir}" >&2
+            exit "${status}"
+        fi
+        printf '%s\n' "$(jq -r '.handler.nginx.migration_failed' <<<"${I18N_DATA}")" >&2
+    fi
+
+    rm -rf -- "${workdir}"
+    exit "${status}"
+}
+
+function handler_migrate_nginx_templates() (
+    local nginx_conf="${NGINX_CONFIG_DIR}/nginx.conf"
+    [[ -f "${nginx_conf}" && ! -L "${NGINX_CONFIG_DIR}" ]] || return 0
+
+    # 与临时 HTTP-01 配置互斥，避免 nginx -t 误测到签发专用配置。
+    local nginx_config_fd
+    if ! { exec {nginx_config_fd}<"${NGINX_CONFIG_DIR}" && flock -n "${nginx_config_fd}"; }; then
+        _error "$(jq -r '.handler.nginx.migration_lock_failed' <<<"${I18N_DATA}")"
+    fi
+
+    local source_dir="${CONFIG_DIR}/nginx/conf"
+    local redirect='conf.d/redirect.conf' restrict='conf.d/restrict.conf' cloudreve='web/cloudreve.conf'
+    local redirect_state restrict_state cloudreve_state
+    local -a candidates=() replaced=()
+    # #45 修复前原版模板的 SHA-256（见 fdd3664）。
+    local -A legacy_digests=(
+        ["${redirect}"]='555cc97fadd2460a57af9568a0dd3db8fd6f337e59c260f44de3a5dc53fbbc69'
+        ["${restrict}"]='27cd22908cb20173ab95686c8e55784dde7355bde4bcb53c18d24b803abcd3ba'
+        ["${cloudreve}"]='622f6144839d6498952a9c11ed4b11c67a9cbaa5a77ce4b08dde3088b560fe6d'
+    )
+    redirect_state="$(nginx_template_state "${redirect}" "${legacy_digests[${redirect}]}")" || return 1
+    restrict_state="$(nginx_template_state "${restrict}" "${legacy_digests[${restrict}]}")" || return 1
+    cloudreve_state="$(nginx_template_state "${cloudreve}" "${legacy_digests[${cloudreve}]}")" || return 1
+
+    # 两个 HTTP 模板共同决定默认站点；任意一侧被自定义或删除时，不改这一对。
+    if [[ "${redirect_state}" == legacy || "${restrict_state}" == legacy ]]; then
+        if [[ "${redirect_state}" == other || "${restrict_state}" == other ]]; then
+            printf '%s\n' "$(jq -r '.handler.nginx.migration_http_skipped' <<<"${I18N_DATA}")" >&2
+        else
+            [[ "${redirect_state}" != legacy ]] || candidates+=("${redirect}")
+            [[ "${restrict_state}" != legacy ]] || candidates+=("${restrict}")
+        fi
+    fi
+    [[ "${cloudreve_state}" != legacy ]] || candidates+=("${cloudreve}")
+    (( ${#candidates[@]} )) || return 0
+
+    local relative name path digest workdir nginx_status=0 reload_attempted=0
+    systemctl is-active --quiet nginx || nginx_status=$?
+    if (( nginx_status != 0 && nginx_status != 3 )); then
+        _error "$(jq -r '.handler.nginx.migration_failed' <<<"${I18N_DATA}")"
+    fi
+    workdir="$(mktemp -d -- "${NGINX_CONFIG_DIR}/.template-migration.XXXXXXXX")" ||
+        _error "$(jq -r '.handler.nginx.migration_failed' <<<"${I18N_DATA}")"
+    trap 'finish_nginx_template_migration "$?"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    for relative in "${candidates[@]}"; do
+        name="${relative##*/}"
+        path="${NGINX_CONFIG_DIR}/${relative}"
+        # 备份并保留原文件的所有者、权限，再替换内容。
+        cp -pP -- "${path}" "${workdir}/${name}.bak" || return 1
+        [[ -f "${workdir}/${name}.bak" && ! -L "${workdir}/${name}.bak" ]] || return 1
+        digest="$(sha256sum <"${workdir}/${name}.bak")" || return 1
+        [[ "${digest%% *}" == "${legacy_digests[${relative}]}" ]] || return 1
+        cp -p -- "${workdir}/${name}.bak" "${workdir}/${name}.new" &&
+            cat -- "${source_dir}/${relative}" >"${workdir}/${name}.new" || return 1
+    done
+    for relative in "${candidates[@]}"; do
+        name="${relative##*/}"
+        path="${NGINX_CONFIG_DIR}/${relative}"
+        [[ ! -L "${path}" && ! -L "${path%/*}" ]] && cmp -s -- "${workdir}/${name}.bak" "${path}" || return 1
+        replaced+=("${relative}")
+        mv -fT -- "${workdir}/${name}.new" "${path}" || return 1
+    done
+
+    nginx -t -c "${nginx_conf}" || return 1
+    if (( nginx_status == 0 )); then
+        reload_attempted=1
+        systemctl reload nginx || return 1
+    fi
+    printf '%s\n' "$(jq -r '.handler.nginx.migration_success' <<<"${I18N_DATA}")" >&2
+)
+
 function get_sni_xray_socket_dir() {
     # 保留已部署的旧布局，避免仅更新脚本后重建 Nginx 配置时切断现有代理。
     if jq -e 'any(.inbounds[]?; ((.listen // "") | split(",")[0]) == "/dev/shm/nginx/nginx_to_xray_vision.sock")' \
@@ -2206,6 +2330,7 @@ function main() {
     --nginx-install) handler_nginx_install ;; # 安装 Nginx
     --nginx-update) handler_nginx_update ;;   # 更新 Nginx
     --nginx-purge) handler_nginx_purge ;;     # 卸载 Nginx
+    --migrate-nginx-templates) handler_migrate_nginx_templates ;;
     --script-config)
         handler_read_xray_config "$1" # 读取 Xray 配置输入
         handler_script_config         # 更新脚本配置
