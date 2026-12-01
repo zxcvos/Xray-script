@@ -130,6 +130,8 @@
       "option7": "重置 Cloudreve v3 版管理员数据",
       "option8": "切换 CA 厂商",
       "option9": "管理自定义域名与反代应用",
+      "option10": "启用独立 SNI 加密入口 (ML-KEM-768)",
+      "option11": "关闭独立 SNI 加密入口",
       "info1": "Reality 对应的域名",
       "info2": "套用 CDN 的域名",
       "info3": "切换后会写入配置，并影响后续证书签发",
@@ -189,7 +191,16 @@
     },
     "sni": {
       "port_guard_fail": "SNI 初始化已停止：必需端口检查未通过",
-      "duplicate_domain": "REALITY 域名与 CDN 域名不能相同。"
+      "duplicate_domain": "REALITY 域名与 CDN 域名不能相同。",
+      "encryption_needs_sni": "请先完成 SNI 配置，并启动 Xray 和 Nginx。",
+      "encryption_disable_first": "请先在 SNI 配置管理中关闭独立 SNI 加密入口。",
+      "encryption_cdn_site": "无法安全修改 CDN 站点：请检查站点链接、CDN server 开头与受管入口是否被修改。",
+      "encryption_keygen": "未能生成 ML-KEM-768 配对参数，请升级到支持 vlessenc 的 Xray-core。",
+      "encryption_config": "独立 SNI 加密入口未通过 Xray 校验或其套接字已被占用。",
+      "encryption_failed": "未能应用独立 SNI 加密入口变更，已恢复原配置。",
+      "encryption_restore_failed": "独立 SNI 加密入口回滚未完成，请检查服务和备份目录：",
+      "encryption_enabled": "已启用独立 SNI 加密入口；请通过分享菜单获取新链接。",
+      "encryption_disabled": "已关闭独立 SNI 加密入口，原节点仍可使用。"
     }
   },
   "read": {
@@ -226,7 +237,9 @@
     "extra": "XHTTP 扩展配置(extra)",
     "link": "分享链接",
     "qr": "二维码",
-    "mkcp_config_inconsistent": "mKCP 的脚本配置与 Xray 入站不匹配，未生成分享链接。请检查配对参数和 FinalMask。"
+    "mkcp_config_inconsistent": "mKCP 的脚本配置与 Xray 入站不匹配，未生成分享链接。请检查配对参数和 FinalMask。",
+    "sni_encryption_link": "独立 SNI 加密入口（VLESS ML-KEM-768 + XHTTP）",
+    "sni_encryption_config_inconsistent": "独立 SNI 加密入口的脚本状态与 Xray 配置不符，未输出其链接。"
   },
   "check": {
     "ip": {

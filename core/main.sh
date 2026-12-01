@@ -225,6 +225,9 @@ function processes_ca_vendor() {
 
 function processes_xray_config() {
     local version="${1:-}"
+    if jq -e '.xray.sni_encryption != null' "${SCRIPT_CONFIG_PATH}" >/dev/null; then
+        _error "$(jq -r '.handler.sni.encryption_disable_first' <<<"${I18N_DATA}")"
+    fi
     # 显示 Xray 配置菜单
     exec_menu '--config'
     # 获取菜单选择的退出码 (代表用户选择)
@@ -383,6 +386,8 @@ function processes_sni_config() {
     7) exec_handler '--v3-reset' ;;               # 选择 7：重置 V3 配置
     8) processes_ca_vendor 'switch' ;;
     9) processes_custom_sites ;;
+    10) exec_handler '--sni-encryption' 'enable' ;;
+    11) exec_handler '--sni-encryption' 'disable' ;;
     *) exit 0 ;;                                  # 其他情况：退出脚本
     esac
 }

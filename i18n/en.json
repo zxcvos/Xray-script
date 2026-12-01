@@ -130,6 +130,8 @@
       "option7": "Reset Cloudreve v3 admin data",
       "option8": "Switch CA vendor",
       "option9": "Manage custom domains and reverse proxy apps",
+      "option10": "Enable separate SNI encryption endpoint (ML-KEM-768)",
+      "option11": "Disable separate SNI encryption endpoint",
       "info1": "Domain for REALITY",
       "info2": "Domain for CDN",
       "info3": "Switching CA updates config and affects subsequent certificate issuance",
@@ -189,7 +191,16 @@
     },
     "sni": {
       "port_guard_fail": "SNI initialization stopped: required port check failed",
-      "duplicate_domain": "The REALITY and CDN domains must be different."
+      "duplicate_domain": "The REALITY and CDN domains must be different.",
+      "encryption_needs_sni": "Complete SNI setup and start Xray and Nginx first.",
+      "encryption_disable_first": "Disable the separate SNI encryption endpoint in SNI Configuration first.",
+      "encryption_cdn_site": "Cannot safely edit the CDN site: check its symlink, the start of its server block, and the managed location.",
+      "encryption_keygen": "Could not generate an ML-KEM-768 pair. Upgrade to an Xray-core that supports vlessenc.",
+      "encryption_config": "Xray rejected the SNI encryption endpoint or its socket is already in use.",
+      "encryption_failed": "Could not apply the SNI encryption change. The original configuration has been restored.",
+      "encryption_restore_failed": "SNI encryption rollback was incomplete. Check the services and backup directory:",
+      "encryption_enabled": "The separate SNI encryption endpoint is enabled. Get its link from the share menu.",
+      "encryption_disabled": "The separate SNI encryption endpoint is disabled. Existing nodes are unchanged."
     }
   },
   "read": {
@@ -226,7 +237,9 @@
     "extra": "XHTTP Extra Config",
     "link": "Share Link",
     "qr": "QR Code",
-    "mkcp_config_inconsistent": "The mKCP script settings do not match the Xray inbound. No link was generated. Check the encryption pair and FinalMask."
+    "mkcp_config_inconsistent": "The mKCP script settings do not match the Xray inbound. No link was generated. Check the encryption pair and FinalMask.",
+    "sni_encryption_link": "Separate SNI encryption endpoint (VLESS ML-KEM-768 + XHTTP)",
+    "sni_encryption_config_inconsistent": "Saved SNI encryption settings do not match the Xray configuration. The link was not shown."
   },
   "check": {
     "ip": {

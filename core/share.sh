@@ -609,6 +609,31 @@ function show_sni_config() {
     get_sni_reality_down_share_link
 }
 
+# 不修改旧节点的 CLIENT_CONFIG 或 SHARE_LINK；只导出与服务端入站一致的客户端参数。
+function show_sni_encryption_config() {
+    jq -e '.xray.sni_encryption != null' <<<"${SCRIPT_CONFIG}" >/dev/null || return 0
+    local link
+    if ! link="$(printf '%s\n' "${XRAY_CONFIG}" "${SCRIPT_CONFIG}" | jq -esr '
+        .[1].xray.sni_encryption as $pq | .[1].nginx.cdn as $cdn
+        | select($cdn | test("^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$"))
+        | select($pq.uuid | test("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"))
+        | select($pq.path | test("^/pq-[a-f0-9]{32}/$"))
+        | select($pq.decryption | test("^mlkem768x25519plus\\.native\\.600s\\.[A-Za-z0-9_-]{86}$"))
+        | select($pq.encryption | test("^mlkem768x25519plus\\.native\\.0rtt\\.[A-Za-z0-9_-]{1579}$"))
+        | [.[0].inbounds[] | select(.tag == "VLESS-XHTTP-SNI-PQ")]
+        | select(length == 1) | .[0]
+        | select(.protocol == "vless" and .settings.decryption == $pq.decryption
+            and any(.settings.clients[]; .id == $pq.uuid) and .streamSettings.network == "xhttp"
+            and .streamSettings.xhttpSettings.path == $pq.path)
+        | "vless://\($pq.uuid)@\($cdn):443?type=xhttp&mode=auto&security=tls&sni=\($cdn)&host=\($cdn)&alpn=h2&fp=chrome&path=\($pq.path | @uri)&encryption=\($pq.encryption | @uri)#SNI-ML-KEM-768-XHTTP"
+    ' 2>/dev/null)"; then
+        jq -r '.share.sni_encryption_config_inconsistent' <<<"${I18N_DATA}" >&2
+        return 0
+    fi
+    printf '\n%s\n' "$(jq -r '.share.sni_encryption_link' <<<"${I18N_DATA}")" >&2
+    printf '%s\n' "${link}"
+}
+
 # =============================================================================
 # 函数名称: main
 # 功能描述: 脚本的主入口函数。
@@ -643,6 +668,9 @@ function main() {
 
     # 显示最终的配置和链接信息 (重定向到标准错误输出 >&2，虽然不太常见)
     show_config >&2
+    if jq -e '(.xray.tag // "" | ascii_downcase) == "sni"' <<<"${SCRIPT_CONFIG}" >/dev/null; then
+        show_sni_encryption_config
+    fi
 }
 
 # --- 脚本执行入口 ---

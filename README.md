@@ -63,6 +63,31 @@
 
 脚本优先使用当前 Xray-core 支持的扁平 SOCKS 出站（`settings.address` / `settings.port`），旧核心则继续使用 `settings.servers`。脚本会在通过菜单启动、重启或升级核心时校验并转换已有的标准 WARP 出站，保留容器地址、端口和分流规则，无需重置 WARP 容器。此转换不改写自定义 SOCKS 设置；如果新核心不再接受旧格式（[Xray-core #7505](https://github.com/XTLS/Xray-core/pull/7505)），请先手动迁移这些设置。
 
+### 可选：SNI 独立 VLESS 加密入口
+
+在已运行的 SNI 部署上，选择「管理配置 → SNI 配置管理 → 启用独立 SNI 加密入口（ML-KEM-768）」（[#39](https://github.com/zxcvos/Xray-script/issues/39)）。该入口默认关闭，使用现有 CDN 域名、443 端口和证书，仅新增独立的 UUID、VLESS 加密密钥和 XHTTP 路径。原有 Vision、Fallback、CDN 和上下行分离节点不变。
+
+在分享菜单获取 `SNI-ML-KEM-768-XHTTP` 新链接。客户端须支持 XHTTP、VLESS ML-KEM-768 Encryption，并在导入时保留 `encryption` 参数；旧客户端继续使用原节点。服务端需要 Xray-core v25.9.5 或更新版本（支持 `xray vlessenc`）。若经过 CDN，CDN 必须支持该路径的 XHTTP 流量，且不能缓存该路径。
+
+启用或关闭时会校验配置，重启正在运行的 Xray 并重载 Nginx；Xray 的现有连接会短暂中断。站点若不保留脚本生成的 CDN `server` 开头，脚本会拒绝插入，不会覆盖自定义配置。可通过原菜单更换 CDN 域名；如果要重置或切换配置、卸载服务，或降级到不支持的核心版本，请先关闭加密入口。关闭后再启用会生成新的凭据和链接。
+
+#### 手动验证 #39
+
+建议在已有 SNI 部署的测试 VPS 上验证。把包含此功能的脚本放到测试机，在脚本目录以 root 运行 `bash core/main.sh`，避免启动旧版快捷命令。先让测试 CDN 域名仅做 DNS 解析、直连源站，确认 TLS 证书受客户端信任，且原有 SNI CDN 节点可用。
+
+1. 在「管理配置 → SNI 配置管理」选择 `10` 启用，再从主菜单 `7`「分享链接与二维码」导入 `SNI-ML-KEM-768-XHTTP`。确认客户端保留了 `encryption`（不是 `none`），并使用 XHTTP、TLS 和链接中的 CDN 域名。
+2. 只选中新节点，关闭客户端的自动切换和直连回退。如果客户端提供本地 SOCKS 端口（下面以 `10808` 为例），在客户端机器上运行：
+
+   ```bash
+   curl --noproxy '' --proxy socks5h://127.0.0.1:10808 --fail --max-time 15 https://example.com/
+   ```
+
+   能收到页面才算连接通过，不能只看客户端的延迟探测。切回原有 CDN 节点，用同一命令确认它仍然可用。也可复制新节点，仅把 `encryption` 改成 `none` 并重新连接；该副本应无法通过请求。
+3. 如果实际使用 CDN 代理，直连通过后再开启代理，用新节点重复测试。若只有代理模式失败，先检查该路径的 XHTTP 转发、缓存规则和 CDN 到源站的 TLS 设置。
+4. 在 SNI 配置管理中选择 `11` 关闭。从分享菜单确认新链接不再出现，并分别用新连接确认已保存的加密节点失效、原有 CDN 节点仍可用。
+
+分享链接含连接凭据，不要贴到公开 Issue 或日志里。
+
 ### 升级旧版 SNI 的 Nginx 配置
 
 更新脚本后，安装脚本会在进入菜单前检查 `/usr/local/nginx/conf/` 中的旧模板（[#45](https://github.com/zxcvos/Xray-script/issues/45)）。只迁移与历史发布版本逐字节一致的文件：`conf.d/redirect.conf` 和 `conf.d/restrict.conf` 成组检查，修复 HTTP-01 验证路径；`web/cloudreve.conf` 单独迁移，修复 HTTP/3 反代到 Cloudreve 时的 Host。

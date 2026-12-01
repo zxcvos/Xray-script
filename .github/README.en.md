@@ -64,6 +64,31 @@ A script update does not automatically rewrite existing mKCP nodes or their lega
 
 The script prefers flat SOCKS outbound settings (`settings.address` / `settings.port`) when the installed Xray-core supports them and keeps `settings.servers` for older cores. When you start, restart, or upgrade Xray from the script menu, it validates and converts the standard WARP outbound as needed, preserving the container address, port, and routing rules. There is no need to reset the WARP container. Custom SOCKS settings are not rewritten; migrate them manually if the new core no longer accepts the old format ([Xray-core #7505](https://github.com/XTLS/Xray-core/pull/7505)).
 
+### Optional: Separate SNI VLESS encryption endpoint
+
+On a running SNI deployment, select **Manage Configuration → SNI Configuration → Enable separate SNI encryption endpoint (ML-KEM-768)** ([#39](https://github.com/zxcvos/Xray-script/issues/39)). The endpoint is off by default. It uses the existing CDN domain, port 443, and certificate, with a separate UUID, VLESS encryption key pair, and XHTTP path. Existing Vision, Fallback, CDN, and split uplink/downlink nodes are unchanged.
+
+Get the new `SNI-ML-KEM-768-XHTTP` link from the share menu. The client must support XHTTP and VLESS ML-KEM-768 Encryption, and preserve the `encryption` parameter on import. Older clients can continue using the original nodes. The server requires Xray-core v25.9.5 or newer with `xray vlessenc`. If using a CDN, make sure it supports XHTTP traffic on this path and does not cache it.
+
+Enabling or disabling the endpoint validates the configuration, restarts running Xray, and reloads Nginx. Existing Xray connections are briefly interrupted. The script refuses to insert the location if a customized CDN site no longer has the expected start of the `server` block. You can still change the CDN domain from the menu. Disable the endpoint before resetting or switching profiles, uninstalling either service, or downgrading to an unsupported core. Re-enabling generates new credentials and a new link.
+
+#### Manually verifying #39
+
+Use a test VPS with a working SNI deployment. Copy the script version with this feature to the test VPS and run `bash core/main.sh` as root from that checkout so you do not launch an older installed copy. Start with the test CDN hostname set to DNS-only. Confirm the origin presents a trusted TLS certificate and the existing SNI CDN node works.
+
+1. Choose `10` under **Manage Configuration → SNI Configuration** to enable the endpoint. Open `7` (**Share Link & QR Code**) from the main menu and import `SNI-ML-KEM-768-XHTTP`. Check that the client kept the `encryption` value (not `none`) and uses XHTTP, TLS, and the CDN hostname from the link.
+2. Select only the new node. Turn off automatic node switching and direct fallback in the client. If the client exposes a local SOCKS port (`10808` in this example), run this on the client machine:
+
+   ```bash
+   curl --noproxy '' --proxy socks5h://127.0.0.1:10808 --fail --max-time 15 https://example.com/
+   ```
+
+   A page response, not just a latency result, confirms connectivity. Select the original CDN node and make the same request to confirm it still works. For a negative check, duplicate the new node, change only `encryption` to `none`, and reconnect. The request through that copy should fail.
+3. If you use a CDN proxy, turn it on after the direct test passes and repeat the request through the new node. If only the proxied test fails, check XHTTP forwarding, cache rules for the path, and the CDN's TLS settings for the origin.
+4. Choose `11` in the SNI Configuration menu to disable the endpoint. Confirm the link no longer appears in the share menu. With fresh connections, confirm the saved encrypted node no longer works and the original CDN node still does.
+
+Share links contain credentials. Do not post them in public issues or logs.
+
 ### Upgrading an older SNI Nginx configuration
 
 After a script update, the installer checks the templates under `/usr/local/nginx/conf/` before opening the menu ([#45](https://github.com/zxcvos/Xray-script/issues/45)). It migrates only byte-for-byte matches of the templates shipped with older versions: `conf.d/redirect.conf` and `conf.d/restrict.conf` are checked together to fix HTTP-01 routing, while `web/cloudreve.conf` is migrated independently to fix the upstream Host for HTTP/3 requests.
