@@ -58,13 +58,13 @@
     },
     "protocol_config": {
       "title": "可选配置",
-      "option1": "VLESS+mKCP+seed",
+      "option1": "VLESS Encryption+mKCP",
       "option2": "VLESS+Vision+REALITY",
       "option3": "VLESS+XHTTP+REALITY",
       "option4": "Trojan+XHTTP+REALITY",
       "option5": "双协议复合配置",
       "option6": "SNI分流复合配置",
-      "info1": "mKCP 牺牲带宽来降低延迟。传输同样的内容，mKCP 一般比 TCP 消耗更多的流量",
+      "info1": "mKCP 用更多流量换取更低延迟。新配置需要 Xray-core v26.6.1 或更新版；客户端需支持 VLESS Encryption 和 FinalMask",
       "info2": "XTLS(Vision) 解决 TLS in TLS 问题",
       "info3": "XHTTP 全场景通吃的时代正式到来(详情: https://github.com/XTLS/Xray-core/discussions/4113    )",
       "info3_1": "XHTTP 默认有多路复用，延迟比 Vision 低但多线程测速不如它",
@@ -152,7 +152,10 @@
       "config_update": "正在更新脚本配置"
     },
     "xray": {
-      "config_update": "正在更新 Xray 配置"
+      "config_update": "正在更新 Xray 配置",
+      "mkcp_version": "新 mKCP 配置需要 Xray-core v26.6.1 或更新版，请先升级或选择受支持的核心版本。",
+      "mkcp_keygen_failed": "无法生成 mKCP 的 VLESS Encryption 配对参数，请检查 Xray-core 的 vlessenc 命令。现有节点配置未改动。",
+      "mkcp_config_failed": "新式 mKCP 配置未通过校验，请检查核心版本、GeoData 和配置。现有节点配置未改动。"
     },
     "warp": {
       "status": "WARP PROXY 没有开启，无法添加 WARP 分流"
@@ -219,7 +222,8 @@
     "client": "客户端配置",
     "extra": "XHTTP 扩展配置(extra)",
     "link": "分享链接",
-    "qr": "二维码"
+    "qr": "二维码",
+    "mkcp_config_inconsistent": "mKCP 的脚本配置与 Xray 入站不匹配，未生成分享链接。请检查配对参数和 FinalMask。"
   },
   "check": {
     "ip": {

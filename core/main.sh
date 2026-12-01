@@ -245,10 +245,15 @@ function processes_xray_config() {
         # 调用 processes_web_config 执行 SNI 安装流程
         processes_web_config 'n' "${version}"
     else
-        # 对于其他配置类型
-        exec_handler '--script-config' "${XTLS_CONFIG}" # 设置脚本配置
-        exec_handler '--install' "${version}" "${version:+y}"
-        exec_handler '--xray-config'                    # 配置 Xray
+        if [[ "${XTLS_CONFIG}" == 'mKCP' ]]; then
+            # 先安装所选核心，才能生成并验证 mKCP 的 VLESS Encryption 参数。
+            exec_handler '--install' "${version}" "${version:+y}" 'mkcp'
+            exec_handler '--script-config' "${XTLS_CONFIG}"
+        else
+            exec_handler '--script-config' "${XTLS_CONFIG}"
+            exec_handler '--install' "${version}" "${version:+y}"
+            exec_handler '--xray-config'
+        fi
         exec_handler '--restart'                        # 重启 Xray 服务
         exec_handler '--share'                          # 显示分享链接
     fi

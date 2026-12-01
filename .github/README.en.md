@@ -5,7 +5,7 @@
 
 * A pure Shell-based Xray management script
 * Optional configurations:
-  * mKCP (VLESS-mKCP-seed)
+  * mKCP (VLESS Encryption + FinalMask)
   * Vision (VLESS-Vision-REALITY)
   * XHTTP (VLESS-XHTTP-REALITY)
   * Trojan (Trojan-XHTTP-REALITY)
@@ -44,6 +44,12 @@
 * path defaults and custom input:
   * Randomly generated (example: /8ugSUeNJ.9OEnTErb.dVZMUAFu)
   * Custom input (example: /8ugSUeNJ, with or without `/`)
+
+## mKCP compatibility
+
+New mKCP nodes require Xray-core **v26.6.1 or later**. The script generates an ML-KEM-768 VLESS Encryption pair for the node and puts the seed in the `mkcp-legacy` FinalMask. Share links use `encryption` and `fm`; verify that both the client core and its link importer support them. If an imported profile is missing these settings, update the client or configure it manually using the displayed `encryption` and `finalmask` values. Open the node's **UDP** port (random by default) in your firewall.
+
+A script update does not automatically rewrite existing mKCP nodes or their legacy `seed` links, but upgrading the core can still affect legacy connectivity. To migrate, back up both configuration files, reselect mKCP in the configuration menu, and reimport the new link on each client. Old links cannot connect to the new node.
 
 ## FAQ
 

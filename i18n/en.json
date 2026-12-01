@@ -58,13 +58,13 @@
     },
     "protocol_config": {
       "title": "Protocol Config",
-      "option1": "VLESS+mKCP+seed",
+      "option1": "VLESS Encryption+mKCP",
       "option2": "VLESS+Vision+REALITY",
       "option3": "VLESS+XHTTP+REALITY",
       "option4": "Trojan+XHTTP+REALITY",
       "option5": "Dual Protocol Composite",
       "option6": "SNI Split Composite",
-      "info1": "mKCP sacrifices bandwidth to reduce latency.",
+      "info1": "mKCP trades bandwidth for lower latency. New setups require Xray-core v26.6.1 or later, and a client that supports VLESS Encryption and FinalMask.",
       "info2": "XTLS(Vision) solves TLS in TLS issue",
       "info3": "XHTTP supports all scenarios",
       "info3_1": "XHTTP has multiplexing by default, lower latency than Vision",
@@ -152,7 +152,10 @@
       "config_update": "Updating script configuration"
     },
     "xray": {
-      "config_update": "Updating Xray configuration"
+      "config_update": "Updating Xray configuration",
+      "mkcp_version": "New mKCP setups require Xray-core v26.6.1 or later. Upgrade or select a supported core version first.",
+      "mkcp_keygen_failed": "Could not generate the mKCP VLESS Encryption pair. Check the Xray-core vlessenc command. The existing node configuration was not changed.",
+      "mkcp_config_failed": "Could not validate the new-style mKCP configuration. Check the core version, GeoData, and configuration. The existing node configuration was not changed."
     },
     "warp": {
       "status": "WARP PROXY is disabled, unable to add WARP routing"
@@ -219,7 +222,8 @@
     "client": "Client Configuration",
     "extra": "XHTTP Extra Config",
     "link": "Share Link",
-    "qr": "QR Code"
+    "qr": "QR Code",
+    "mkcp_config_inconsistent": "The mKCP script settings do not match the Xray inbound. No link was generated. Check the encryption pair and FinalMask."
   },
   "check": {
     "ip": {

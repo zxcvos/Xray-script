@@ -775,7 +775,7 @@ function get_custom_site_json_by_index() {
 #   $4: outboundTag - 出站标签 (例如 "block", "warp")
 #   $5: position - (可选) 插入位置或相对于 target_tag 的位置 ("before", "after", 数字索引)
 #   $6: target_tag - (可选) 用于定位插入位置的参考规则标签
-# 返回值: 无 (直接修改 XRAY_CONFIG_PATH 文件)
+# 返回值: 修改内存中的 XRAY_CONFIG，由调用方写入文件。
 # =============================================================================
 function add_rule() {
     local rule_tag=$1     # 获取规则标签
@@ -837,8 +837,6 @@ function add_rule() {
             fi
         fi
     fi
-    # 将更新后的 Xray 配置写入文件
-    echo "${XRAY_CONFIG}" >"${XRAY_CONFIG_PATH}" && sleep 2
 }
 
 # =============================================================================
@@ -867,34 +865,8 @@ function handler_routing() {
     # 调用 exec_read 读取用户输入的规则值
     exec_read "${rule_tag}"
     # 调用 add_rule 将规则添加到 Xray 配置中
-    add_rule "${rule_tag}" "${rule_target}" "${XRAY_CONFIG[${rule_tag}]}" "${rule_type}"
-}
-
-# =============================================================================
-# 函数名称: handler_reset_script_config
-# 功能描述: 重置脚本配置文件 (config.json) 中指定部分的字段。
-#           1. 根据目标配置部分 (xray/nginx) 调用 reset_json_fields。
-#           2. 保留特定字段不变，其他字段清空。
-#           3. 将重置后的配置写回 SCRIPT_CONFIG_PATH 文件。
-# 参数:
-#   $1: TARGET_CONFIG - 目标配置部分 ("xray" 或 "nginx")，默认为 "xray"
-# 返回值: 无 (直接修改 SCRIPT_CONFIG 全局变量和 SCRIPT_CONFIG_PATH 文件)
-# =============================================================================
-function handler_reset_script_config() {
-    local TARGET_CONFIG="${1:-xray}" # 获取目标配置部分，默认为 xray
-    # 根据目标配置部分调用 reset_json_fields 进行重置
-    case "${TARGET_CONFIG,,}" in
-    xray)
-        # 重置 xray 部分，保留 version, warp, rules 字段
-        SCRIPT_CONFIG=$(reset_json_fields "${SCRIPT_CONFIG}" 'xray' 'version' 'warp' 'rules')
-        ;;
-    nginx)
-        # 重置 nginx 部分，保留 version, ca, ca_server 字段
-        SCRIPT_CONFIG=$(reset_json_fields "${SCRIPT_CONFIG}" 'nginx' 'version' 'ca' 'ca_server')
-        ;;
-    esac
-    # 将重置后的脚本配置写入文件
-    echo "${SCRIPT_CONFIG}" >"${SCRIPT_CONFIG_PATH}" && sleep 2
+    add_rule "${rule_tag}" "${rule_target}" "${XRAY_CONFIG[${rule_tag}]}" "${rule_type}" || return
+    echo "${XRAY_CONFIG}" >"${XRAY_CONFIG_PATH}" && sleep 2
 }
 
 function handler_ca_server() {
@@ -972,23 +944,44 @@ function handler_update_ocsp_config() {
     fi
 }
 
-# =============================================================================
-# 函数名称: handler_script_config
-# 功能描述: 处理并更新脚本配置文件 (config.json)。
-#           1. 打印配置更新提示。
-#           2. 调用 handler_reset_script_config 重置配置。
-#           3. 从 CONFIG_DATA 中获取或生成配置值。
-#           4. 根据配置标签 (tag) 更新不同的字段。
-#           5. 将更新后的配置写回 SCRIPT_CONFIG_PATH 文件。
-# 参数:
-#   $1: CONFIG_TAG - 配置标签 (例如 Vision, XHTTP, SNI 等)，默认从 CONFIG_DATA 获取
-# 返回值: 无 (直接修改 SCRIPT_CONFIG 全局变量和 SCRIPT_CONFIG_PATH 文件)
-# =============================================================================
+# mkcp-legacy 首次出现在 v26.6.1；不能仅凭旧核心接受未知 JSON 字段而放行。
+function require_mkcp_version() {
+    if [[ "$1" =~ ^v?([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})($|[.-]) ]]; then
+        local major="${BASH_REMATCH[1]}" minor="${BASH_REMATCH[2]}" patch="${BASH_REMATCH[3]}"
+        if ((10#${major} > 26 || (10#${major} == 26 && (10#${minor} > 6 || (10#${minor} == 6 && 10#${patch} >= 1))))); then
+            return 0
+        fi
+    fi
+    _error "$(jq -r '.handler.xray.mkcp_version' <<<"${I18N_DATA}")"
+}
+
+function require_installed_mkcp_core() {
+    local version
+    read -r _ version _ <<<"$(xray version 2>/dev/null)"
+    require_mkcp_version "${version}"
+}
+
+# 一次调用取出 ML-KEM-768 的配对参数；不输出工具的原始内容或错误。
+function generate_mkcp_vless_pair() {
+    local output
+    output="$(LC_ALL=C xray vlessenc 2>/dev/null)" || return
+    jq -Rsec '
+        split("\n") as $lines
+        | [$lines | to_entries[] | select(.value == "Authentication: ML-KEM-768, Post-Quantum") | .key] as $matches
+        | select($matches | length == 1)
+        | $matches[0] as $i
+        | {
+            decryption: ($lines[$i+1] | capture("^\"decryption\": \"(?<value>mlkem768x25519plus\\.native\\.600s\\.[A-Za-z0-9_-]{86})\"$").value),
+            encryption: ($lines[$i+2] | capture("^\"encryption\": \"(?<value>mlkem768x25519plus\\.native\\.0rtt\\.[A-Za-z0-9_-]{1579})\"$").value)
+        }
+    ' <<<"${output}" 2>/dev/null
+}
+
+# 在内存中准备新配置。mKCP 需在通过核心校验后才写入配置。
 function handler_script_config() {
     # 打印绿色的配置更新提示
     echo -e "${GREEN}[$(echo "$I18N_DATA" | jq -r '.title.config')]${NC} $(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.script.config_update")" >&2
-    # 重置脚本配置 (默认重置 xray 部分)
-    handler_reset_script_config
+    SCRIPT_CONFIG="$(reset_json_fields "${SCRIPT_CONFIG}" 'xray' 'version' 'warp' 'rules' | jq -e 'del(.xray.kcp_vless)')" || return
     # 从 CONFIG_DATA 或生成器获取配置值
     # 获取配置标签
     local CONFIG_TAG="${1:-${CONFIG_DATA['tag']}}"
@@ -1016,7 +1009,10 @@ function handler_script_config() {
     local TARGET_DOMAIN="${CONFIG_DATA['target']:-$(exec_generate '--target')}"
     local TARGET_PORT="${CONFIG_DATA['target_port']:-443}"
     # 生成服务器名称列表
-    local SERVER_NAMES="$(exec_generate '--server-names' "${TARGET_DOMAIN}")"
+    local SERVER_NAMES
+    if [[ "${CONFIG_TAG,,}" != 'mkcp' ]]; then
+        SERVER_NAMES="$(exec_generate '--server-names' "${TARGET_DOMAIN}")"
+    fi
     # 获取 CDN 域名
     local CDN_DOMAIN="${CONFIG_DATA['cdn']}"
     # 获取或生成 Short IDs
@@ -1049,9 +1045,13 @@ function handler_script_config() {
         SCRIPT_CONFIG="$(echo "${SCRIPT_CONFIG}" | jq --arg uuid "${FALLBACK_UUID}" '.xray.fallback = $uuid')"
         ;;
     mkcp)
-        # 为 mKCP 生成随机端口并更新 Seed
-        XRAY_PORT="$(exec_generate '--port')"
-        SCRIPT_CONFIG="$(echo "${SCRIPT_CONFIG}" | jq --arg seed "${KCP_SEED}" '.xray.kcp = $seed')"
+        local vless_pair
+        require_installed_mkcp_core
+        vless_pair="$(generate_mkcp_vless_pair)" || _error "$(jq -r '.handler.xray.mkcp_keygen_failed' <<<"${I18N_DATA}")"
+        XRAY_PORT="${CONFIG_DATA['port']:-$(exec_generate '--port')}"
+        SCRIPT_CONFIG="$(printf '%s\n' "${SCRIPT_CONFIG}" "${vless_pair}" | jq -es --arg seed "${KCP_SEED}" '
+            .[1] as $pair | .[0] | .xray.kcp = $seed | .xray.kcp_vless = $pair
+        ')" || return
         ;;
     sni)
         # 更新 Fallback UUID
@@ -1079,10 +1079,7 @@ function handler_script_config() {
         ;;
     esac
     # 更新配置标签和端口
-    SCRIPT_CONFIG="$(echo "${SCRIPT_CONFIG}" | jq --arg tag "${CONFIG_TAG}" '.xray.tag = $tag')"
-    SCRIPT_CONFIG="$(echo "${SCRIPT_CONFIG}" | jq --argjson port "${XRAY_PORT}" '.xray.port = $port')"
-    # 将更新后的脚本配置写入文件
-    echo "${SCRIPT_CONFIG}" >"${SCRIPT_CONFIG_PATH}" && sleep 2
+    SCRIPT_CONFIG="$(jq -e --arg tag "${CONFIG_TAG}" --argjson port "${XRAY_PORT}" '.xray.tag = $tag | .xray.port = $port' <<<"${SCRIPT_CONFIG}")"
 }
 
 # =============================================================================
@@ -1125,7 +1122,8 @@ function handler_x25519_config() {
 #           4. 根据配置标签和参数替换模板中的占位符。
 #           5. 处理路由规则 (保留当前规则或重置并添加默认规则)。
 #           6. 将更新后的配置写回 XRAY_CONFIG_PATH 和 SCRIPT_CONFIG_PATH 文件。
-# 参数: 无
+# 参数:
+#   $1: previous_tag - 显式重配 mKCP 前的配置类型；由 SNI 切换时停用 Web 服务。
 # 返回值: 无 (直接修改 XRAY_CONFIG 全局变量和 XRAY_CONFIG_PATH/SCRIPT_CONFIG_PATH 文件)
 # =============================================================================
 function handler_xray_config() {
@@ -1151,6 +1149,7 @@ function handler_xray_config() {
     local XRAY_RULES="$(echo "${SCRIPT_CONFIG}" | jq -r '.rules')"                   # 获取路由规则
     local WARP_STATUS="$(echo "${SCRIPT_CONFIG}" | jq -r '.xray.warp')"              # 获取 WARP 状态
     local xray_socket_dir=''
+    local mkcp_encrypted='n'
     # 加载对应配置标签的 Xray 配置模板
     XRAY_CONFIG="$(jq '.' "${SCRIPT_XRAY_DIR}/${CONFIG_TAG}.json")" || return
     # 如果配置标签不是 sni，则更新端口
@@ -1171,8 +1170,24 @@ function handler_xray_config() {
     # 根据配置标签更新特定字段 (第二部分)
     case "${CONFIG_TAG,,}" in
     mkcp)
-        # 更新 mKCP Seed
-        XRAY_CONFIG="$(echo "${XRAY_CONFIG}" | jq --arg seed "${KCP_SEED}" '.inbounds[1].streamSettings.kcpSettings.seed = $seed')"
+        if jq -e '.xray | has("kcp_vless")' <<<"${SCRIPT_CONFIG}" >/dev/null; then
+            require_installed_mkcp_core
+            mkcp_encrypted='y'
+            XRAY_CONFIG="$(printf '%s\n' "${XRAY_CONFIG}" "${SCRIPT_CONFIG}" | jq -es '
+                .[1].xray as $state
+                | $state.kcp_vless as $pair
+                | select($state.kcp | type == "string" and length > 0)
+                | select([$pair.decryption, $pair.encryption] | all(type == "string" and startswith("mlkem768x25519plus.")))
+                | .[0].inbounds[1] |= (
+                    .settings.decryption = $pair.decryption
+                    | .streamSettings.finalmask.udp = [{type: "mkcp-legacy", settings: {value: $state.kcp}}]
+                )
+                | .[0]
+            ' 2>/dev/null)" || _error "$(jq -r '.handler.xray.mkcp_config_failed' <<<"${I18N_DATA}")"
+        else
+            # 不自动迁移现有 mKCP 配置。
+            XRAY_CONFIG="$(jq --arg seed "${KCP_SEED}" '.inbounds[1].streamSettings.kcpSettings.seed = $seed' <<<"${XRAY_CONFIG}")" || return
+        fi
         ;;
     vision | xhttp | trojan | fallback | sni)
         # 如果不是 sni 配置，更新 Reality 目标
@@ -1215,9 +1230,15 @@ function handler_xray_config() {
         ;;
     1)
         # 重置并添加默认路由规则
-        [[ "${XRAY_RULES_BT}" -eq 1 ]] && add_rule "bt" "protocol" "bittorrent" "block" 1
-        [[ "${XRAY_RULES_CN}" -eq 1 ]] && add_rule "cn-ip" "ip" "geoip:cn" "block" "after" "private-ip"
-        [[ "${XRAY_RULES_AD}" -eq 1 ]] && add_rule "ad-domain" "domain" "geosite:category-ads-all" "block"
+        if [[ "${XRAY_RULES_BT}" -eq 1 ]]; then
+            add_rule "bt" "protocol" "bittorrent" "block" 1 || return
+        fi
+        if [[ "${XRAY_RULES_CN}" -eq 1 ]]; then
+            add_rule "cn-ip" "ip" "geoip:cn" "block" "after" "private-ip" || return
+        fi
+        if [[ "${XRAY_RULES_AD}" -eq 1 ]]; then
+            add_rule "ad-domain" "domain" "geosite:category-ads-all" "block" || return
+        fi
         ;;
     esac
     # 处理 WARP 状态
@@ -1228,6 +1249,13 @@ function handler_xray_config() {
         local socks_config='[{"tag":"warp","protocol":"socks","settings":{"servers":[{"address":"'"${container_ip}"'","port":40001}]}}]'
         # 将 WARP 出站配置添加到 Xray 配置中
         XRAY_CONFIG=$(echo "${XRAY_CONFIG}" | jq --argjson socks_config "${socks_config}" '.outbounds += $socks_config')
+    fi
+    if [[ "${mkcp_encrypted}" == 'y' ]]; then
+        xray run -test -format json -c stdin: <<<"${XRAY_CONFIG}" >/dev/null 2>&1 \
+            || _error "$(jq -r '.handler.xray.mkcp_config_failed' <<<"${I18N_DATA}")"
+        if [[ "${1:-}" == 'sni' ]]; then
+            handler_sni_config || return
+        fi
     fi
     # 获取更新后的路由规则
     XRAY_RULES="$(echo "${XRAY_CONFIG}" | jq '.routing.rules')"
@@ -1621,9 +1649,7 @@ function handler_change_xray_port() {
     esac
 
     # 更新脚本配置中的 Xray 端口
-    SCRIPT_CONFIG="$(echo "${SCRIPT_CONFIG}" | jq --argjson port "${XRAY_PORT}" '.xray.port = $port')"
-    # 将更新后的脚本配置写入文件
-    echo "${SCRIPT_CONFIG}" >"${SCRIPT_CONFIG_PATH}" && sleep 2
+    SCRIPT_CONFIG="$(jq -e --argjson port "${XRAY_PORT}" '.xray.port = $port' <<<"${SCRIPT_CONFIG}")"
 }
 
 # =============================================================================
@@ -1634,16 +1660,21 @@ function handler_change_xray_port() {
 # 参数:
 #   $1: xray_version - (可选) 要安装的 Xray 版本
 #   $2: force_install - (可选) 是否强制安装 ('y' 表示强制)，默认为 'n'
+#   $3: profile - (可选) mkcp 表示安装前检查 mKCP 所需的版本
 # 返回值: 安装或写入版本失败时返回非零状态。
 # =============================================================================
 function handler_install() {
     local requested_version="${1:-}"
     local force_install="${2:-n}"
+    local profile="${3:-}"
     local version installer
     local -a install_args=(install)
 
     if cmd_exists 'xray' || [[ -f '/etc/systemd/system/xray.service' ]]; then
         if cmd_exists 'xray' && [[ "${force_install}" == 'n' ]]; then
+            if [[ "${profile}" == 'mkcp' ]]; then
+                require_installed_mkcp_core
+            fi
             return 0
         fi
         install_args+=(--no-update-service)
@@ -1653,6 +1684,11 @@ function handler_install() {
         requested_version="$(jq -r '.xray.version // empty' <<<"${SCRIPT_CONFIG}")" || return
     fi
     version="$(resolve_xray_version "${requested_version:-release}")" || _error "failed to resolve Xray version"
+    if [[ "${profile}" == 'mkcp' ]]; then
+        require_mkcp_version "${version}"
+        # 升级既有核心时，不让安装器提前重启仍使用旧配置的进程。
+        install_args+=(--manually-restart-later)
+    fi
     installer="$(curl -fsSL https://raw.githubusercontent.com/XTLS/Xray-install/main/install-release.sh)" \
         || _error "failed to download Xray installer"
     [[ -n "${installer//[[:space:]]/}" ]] || _error "empty Xray installer"
@@ -2286,17 +2322,20 @@ function handler_web() {
 function handler_quick_install() {
     local quick_install_type="${1:-Vision}" # 获取快速安装类型参数，默认为 Vision
     # 安装 Xray (使用 release 版本)
-    handler_install 'release' || return
+    handler_install 'release' 'n' "${quick_install_type,,}" || return
     # 配置脚本 (设置各种参数)
     handler_script_config "${quick_install_type}" || return
     # 生成 x25519 配置
-    handler_x25519_config || return
+    if [[ "${quick_install_type,,}" != 'mkcp' ]]; then
+        handler_x25519_config || return
+    fi
     # 配置 Xray (生成并写入 config.json)
     handler_xray_config || return
     # 添加默认的阻止规则
-    add_rule "bt" "protocol" "bittorrent" "block" 1
-    add_rule "cn-ip" "ip" "geoip:cn" "block" "after" "private-ip"
-    add_rule "ad-domain" "domain" "geosite:category-ads-all" "block"
+    add_rule "bt" "protocol" "bittorrent" "block" 1 || return
+    add_rule "cn-ip" "ip" "geoip:cn" "block" "after" "private-ip" || return
+    add_rule "ad-domain" "domain" "geosite:category-ads-all" "block" || return
+    echo "${XRAY_CONFIG}" >"${XRAY_CONFIG_PATH}" || return
     # 更新 GeoData 并设置 Cron 任务 (快速模式)
     handler_geodata_cron 1 || return
     # 重启 Xray 服务
@@ -2332,14 +2371,27 @@ function main() {
     --nginx-purge) handler_nginx_purge ;;     # 卸载 Nginx
     --migrate-nginx-templates) handler_migrate_nginx_templates ;;
     --script-config)
-        handler_read_xray_config "$1" # 读取 Xray 配置输入
-        handler_script_config         # 更新脚本配置
+        local previous_tag
+        previous_tag="$(jq -r '.xray.tag // "" | ascii_downcase' <<<"${SCRIPT_CONFIG}")" || return
+        handler_read_xray_config "$1" || return
+        handler_script_config || return
+        if [[ "${1,,}" == 'mkcp' ]]; then
+            handler_xray_config "${previous_tag}" # 校验通过后再写入两份配置。
+        else
+            persist_script_config
+        fi
         ;;
     --xray-config)
+        local tag
+        tag="$(jq -r '.xray.tag // "" | ascii_downcase' <<<"${SCRIPT_CONFIG}")" || return
+        if [[ "${tag}" == 'mkcp' ]]; then
+            handler_xray_config
+            return
+        fi
         handler_sni_config || return
         handler_x25519_config || return
         handler_xray_config || return
-        if [[ "$(jq -r '.xray.tag | ascii_downcase' <<<"${SCRIPT_CONFIG}")" == 'sni' ]]; then
+        if [[ "${tag}" == 'sni' ]]; then
             handler_web "$1" # 先写入 Xray 配置，再启动 Web 和 Xray。
         fi
         ;;
@@ -2366,9 +2418,9 @@ function main() {
     --reset-warp) handler_reset_warp ;;         # 重置 WARP
     --traffic) handler_traffic ;;               # 显示流量统计
     --change-port)
-        handler_change_xray_port  # 处理 Xray 端口配置
-        handler_xray_config       # 更新 Xray 配置
-        handler_restart           # 重启 Xray
+        handler_change_xray_port || return
+        handler_xray_config || return
+        handler_restart || return
         handler_share             # 显示分享链接
         ;;                        # 修改 Xray 端口
     --start) handler_start ;;     # 启动 Xray

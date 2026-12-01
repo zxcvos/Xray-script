@@ -78,8 +78,7 @@
           "downlinkCapacity": 100,
           "congestion": true,
           "readBufferSize": 5,
-          "writeBufferSize": 5,
-          "seed": "{{ speed }}"
+          "writeBufferSize": 5
         }
       },
       "sniffing": {

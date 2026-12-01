@@ -4,7 +4,7 @@
 
 * 一个纯 Shell 编写的 Xray 管理脚本
 * 可选配置:
-  * mKCP (VLESS-mKCP-seed)
+  * mKCP (VLESS Encryption + FinalMask)
   * Vision (VLESS-Vision-REALITY)
   * XHTTP (VLESS-XHTTP-REALITY)
   * trojan (Trojan-XHTTP-REALITY)
@@ -43,6 +43,12 @@
 * path 默认与自填:
   * 随机生成(格式: /8ugSUeNJ.9OEnTErb.dVZMUAFu)
   * 自定义输入(格式: /8ugSUeNJ, 加不加 `/` 都可以)
+
+## mKCP 兼容性
+
+新建 mKCP 节点需要 Xray-core **v26.6.1 或更新版**。脚本为节点生成 ML-KEM-768 的 VLESS Encryption 配对参数，并将 seed 写入 FinalMask 的 `mkcp-legacy`。分享链接使用 `encryption` 和 `fm`；客户端核心和链接导入器都要支持这两个参数。若导入后缺少参数，请更新客户端，或按脚本显示的 `encryption` 和 `finalmask` 手动配置。请在防火墙放行节点的 **UDP** 端口（默认随机生成）。
+
+脚本升级不会自动改写已有 mKCP 节点或其旧式 `seed` 链接，但升级核心仍可能影响旧配置的连通性。要迁移，请先备份两份配置，在配置菜单重新选择 mKCP，并让客户端重新导入新链接；旧链接不能连接新节点。
 
 ## 问题
 
