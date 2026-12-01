@@ -257,12 +257,58 @@ function purge_acme_sh() {
 }
 
 # =============================================================================
+# 恢复签发前的磁盘配置与 Nginx 运行状态。变量来自 issue_certificate 的子 Shell。
+function restore_issue_nginx() {
+    if (( nginx_conf_replaced )); then
+        if [[ -e "${nginx_conf_bak}" || -L "${nginx_conf_bak}" ]]; then
+            mv -fT -- "${nginx_conf_bak}" "${nginx_conf}" || return 1
+        else
+            rm -f -- "${nginx_conf}" || return 1
+        fi
+        nginx_conf_replaced=0
+    fi
+
+    if (( nginx_service_touched )); then
+        if (( nginx_was_active )); then
+            nginx -t && systemctl reload nginx || return 1
+        else
+            systemctl stop nginx || return 1
+        fi
+        nginx_service_touched=0
+    fi
+}
+
+function finish_certificate_issue() {
+    local status="$1"
+    if restore_issue_nginx; then
+        if ! { rm -f -- "${nginx_conf_bak}" "${nginx_conf_tmp}" && rmdir -- "${nginx_workdir}"; }; then
+            (( status != 0 )) || status=1
+        fi
+    else
+        local message
+        message="$(jq -r '.ssl.issue.fail_restore_nginx' <<<"${I18N_DATA}")"
+        print_warn "${message/\$\{backup_dir\}/${nginx_workdir}}"
+        status=1
+    fi
+    exit "${status}"
+}
+
+# 普通的 Pending 输出也可能出现在成功签发前。仅在 ACME 命令失败且明确超限时提示。
+function warn_acme_retry_after() {
+    local output="$1"
+    local retry_pattern='retryafter=[0-9]+ value is too large'
+    if [[ "${output}" == *'The CA is processing your order'* && "${output}" =~ ${retry_pattern} ]]; then
+        print_warn "$(jq -r '.ssl.acme.retry_after' <<<"${I18N_DATA}")"
+    fi
+}
+
+# =============================================================================
 # 函数名称: issue_certificate
 # 功能描述: 为指定域名签发 SSL 证书。
 # 参数: 无 (使用全局变量 DOMAIN)
 # 返回值: 无 (签发成功或失败后退出)
 # =============================================================================
-function issue_certificate() {
+function issue_certificate() (
     # 检查是否提供了域名
     if [[ ${#DOMAIN} -eq 0 ]]; then
         print_error "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.issue.no_domain")"
@@ -280,17 +326,34 @@ function issue_certificate() {
     # 创建证书存储目录
     [[ -d "${cert_path}" ]] || mkdir -vp "${cert_path}" || print_error "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.issue.fail_create_cert_dir" | sed "s|\${cert_path}|${cert_path}|")"
 
-    # 定义 Nginx 配置文件及其备份路径
+    # 在同一文件系统上准备独立的备份与临时配置，不直接截断原配置。
     local nginx_conf="${NGINX_CONFIG_PATH}/nginx.conf"
-    local nginx_conf_bak="${nginx_conf}.ssl_script.bak"
+    local nginx_workdir nginx_conf_bak nginx_conf_tmp
+    local nginx_conf_replaced=0 nginx_service_touched=0 nginx_was_active=0
+    if systemctl is-active --quiet nginx; then
+        nginx_was_active=1
+        [[ -f "${nginx_conf}" ]] || print_error "$(jq -r '.ssl.issue.no_nginx_conf' <<<"${I18N_DATA}")"
+    fi
+    nginx_workdir="$(mktemp -d -- "${NGINX_CONFIG_PATH}/.ssl-script.XXXXXXXX")" ||
+        print_error "$(jq -r '.ssl.issue.fail_prepare_nginx' <<<"${I18N_DATA}")"
+    nginx_conf_bak="${nginx_workdir}/nginx.conf.bak"
+    nginx_conf_tmp="${nginx_workdir}/nginx.conf"
+    trap 'finish_certificate_issue "$?"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
 
     # 如果原 Nginx 配置文件存在，则备份
-    if [[ -f "${nginx_conf}" ]]; then
-        cp -f "${nginx_conf}" "${nginx_conf_bak}" || print_error "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.issue.fail_backup_nginx" | sed "s|\${nginx_conf}|${nginx_conf}|")"
+    if [[ -e "${nginx_conf}" || -L "${nginx_conf}" ]]; then
+        cp -pP -- "${nginx_conf}" "${nginx_conf_bak}" || print_error "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.issue.fail_backup_nginx" | sed "s|\${nginx_conf}|${nginx_conf}|")"
     fi
 
     # 生成一个临时的 Nginx 配置文件，用于 ACME HTTP-01 验证
-    cat >"${nginx_conf}" <<EOF
+    local listen_ipv6=''
+    if [[ -r /proc/net/if_inet6 ]] && grep -q . /proc/net/if_inet6; then
+        listen_ipv6='        listen       [::]:80;'
+    fi
+    if ! cat >"${nginx_conf_tmp}" <<EOF
 user                 root;
 pid                  /run/nginx.pid;
 worker_processes     1;
@@ -304,20 +367,26 @@ http {
     keepalive_timeout  65;
     server {
         listen       80;
+${listen_ipv6}
         location ^~ /.well-known/acme-challenge/ {
             root ${ACME_WEBROOT_PATH};
         }
     }
 }
 EOF
+    then
+        print_error "$(jq -r '.ssl.issue.fail_prepare_nginx' <<<"${I18N_DATA}")"
+    fi
+    nginx_conf_replaced=1
+    mv -fT -- "${nginx_conf_tmp}" "${nginx_conf}" || print_error "$(jq -r '.ssl.issue.fail_prepare_nginx' <<<"${I18N_DATA}")"
+    nginx -t || print_error "$(jq -r '.ssl.issue.fail_prepare_nginx' <<<"${I18N_DATA}")"
 
-    # 检查 Nginx 是否正在运行
-    if systemctl is-active --quiet nginx; then
-        # 如果运行，则测试配置并重载
-        nginx -t && systemctl reload nginx || print_error "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.issue.fail_reload_nginx")"
+    # 即使启动或重载返回错误，也尝试恢复原运行状态。
+    nginx_service_touched=1
+    if (( nginx_was_active )); then
+        systemctl reload nginx || print_error "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.issue.fail_reload_nginx")"
     else
-        # 如果未运行，则测试配置并启动
-        nginx -t && systemctl start nginx || print_error "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.issue.fail_start_nginx")"
+        systemctl start nginx || print_error "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.issue.fail_start_nginx")"
     fi
 
     local issue_output=''
@@ -349,59 +418,83 @@ EOF
             [[ ${issue_status} -eq 0 ]] && break
         done
         if [[ ${issue_status} -ne 0 ]]; then
-            mv -f "${nginx_conf_bak}" "${nginx_conf}"
             print_error "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.issue.letsencrypt_fail")"
         fi
     else
+        # 不因 ZeroSSL 订单失败而重试或切换到不支持 OCSP 的 CA。
         issue_output="$("${HOME}/.acme.sh/acme.sh" "${issue_args[@]}" 2>&1)"
         issue_status=$?
         [[ -n "${issue_output}" ]] && printf "%s\n" "${issue_output}" >&2
         if [[ ${issue_status} -ne 0 ]]; then
-            if [[ ${CA_SERVER_EXPLICIT} -eq 0 && "${issue_output,,}" == *"pending"* && "${issue_output,,}" == *"the ca is processing your order"* ]]; then
-                print_warn "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.issue.zerossl_pending_switch")"
-                CA_SERVER='letsencrypt'
-                local new_script_config="$(jq --arg caServer "${CA_SERVER}" '.nginx.ca_server = $caServer' "${SCRIPT_CONFIG_PATH}")"
-                echo "${new_script_config}" >"${SCRIPT_CONFIG_PATH}" && sleep 2
-
-                issue_args=(
-                    --issue -d "${DOMAIN}"
-                    --webroot "${ACME_WEBROOT_PATH}"
-                    --keylength ec-256
-                    --accountkeylength ec-256
-                    --server "${CA_SERVER}"
-                )
-                issue_status=1
-                for issue_retry in 1 2 3; do
-                    issue_retry_message="$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.issue.letsencrypt_retry" | sed "s|\${attempt}|${issue_retry}|g")"
-                    print_warn "${issue_retry_message}"
-                    issue_output="$("${HOME}/.acme.sh/acme.sh" "${issue_args[@]}" 2>&1)"
-                    issue_status=$?
-                    [[ -n "${issue_output}" ]] && printf "%s\n" "${issue_output}" >&2
-                    [[ ${issue_status} -eq 0 ]] && break
-                done
-                if [[ ${issue_status} -ne 0 ]]; then
-                    mv -f "${nginx_conf_bak}" "${nginx_conf}"
-                    print_error "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.issue.letsencrypt_fail")"
-                fi
-            else
-                print_warn "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.issue.fail_first_attempt")"
-                local -a debug_issue_args=("${issue_args[@]}" --debug)
-                "${HOME}/.acme.sh/acme.sh" "${debug_issue_args[@]}"
-                mv -f "${nginx_conf_bak}" "${nginx_conf}"
-                print_error "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.issue.fail_ecc_issue")"
-            fi
+            warn_acme_retry_after "${issue_output}"
+            print_error "$(jq -r '.ssl.issue.fail_zerossl' <<<"${I18N_DATA}")"
         fi
     fi
 
-    # 签发成功后，恢复原始 Nginx 配置
-    mv -f "${nginx_conf_bak}" "${nginx_conf}"
+    # 先结束临时验证服务，再安装证书。初装时由调用方启用站点并启动 Nginx。
+    restore_issue_nginx || exit 1
 
     # 安装签发的证书到指定路径，并设置 Nginx 重载命令
-    "${HOME}/.acme.sh/acme.sh" --install-cert --ecc -d ${DOMAIN} \
+    "${HOME}/.acme.sh/acme.sh" --install-cert --ecc -d "${DOMAIN}" \
         --key-file "${cert_path}/privkey.pem" \
         --fullchain-file "${cert_path}/fullchain.pem" \
-        --reloadcmd "nginx -t && systemctl reload nginx" || print_error "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.issue.fail_install_cert")"
-}
+        --reloadcmd 'if systemctl is-active --quiet nginx; then nginx -t && systemctl reload nginx; fi' ||
+        print_error "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.issue.fail_install_cert")"
+)
+
+# 写入临时探针并逐个检查 DNS 公布的 HTTP-01 地址，不调用 ACME 或改动 Nginx 配置。
+function check_http01() (
+    local domain_regex='^([a-zA-Z0-9]([-a-zA-Z0-9]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$'
+    [[ "${DOMAIN}" =~ ${domain_regex} ]] || print_error "$(jq -r '.ssl.http01.invalid_domain' <<<"${I18N_DATA}")"
+
+    local challenge_dir="${ACME_WEBROOT_PATH}/.well-known/acme-challenge"
+    local probe='' token
+    mkdir -p -- "${challenge_dir}" || print_error "$(jq -r '.ssl.http01.fail_write' <<<"${I18N_DATA}")"
+    trap '[[ -z "${probe}" ]] || rm -f -- "${probe}"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    probe="$(mktemp -- "${challenge_dir}/xray-script-check-XXXXXXXXXXXX")" ||
+        print_error "$(jq -r '.ssl.http01.fail_write' <<<"${I18N_DATA}")"
+    token="${probe##*/}"
+    if ! { printf '%s' "${token}" >"${probe}" && chmod 0644 -- "${probe}"; }; then
+        print_error "$(jq -r '.ssl.http01.fail_write' <<<"${I18N_DATA}")"
+    fi
+
+    local rr answers address target response status=0 found=0 success failure
+    success="$(jq -r '.ssl.http01.pass' <<<"${I18N_DATA}")"
+    failure="$(jq -r '.ssl.http01.fail_response' <<<"${I18N_DATA}")"
+    for rr in A AAAA; do
+        if ! answers="$(dig +short +time=3 +tries=1 "${DOMAIN}." "${rr}")"; then
+            print_warn "$(jq -r '.ssl.http01.fail_dns' <<<"${I18N_DATA}") (${DOMAIN} ${rr})"
+            status=1
+            continue
+        fi
+        while IFS= read -r address; do
+            # dig +short 也可能输出 CNAME；只探测该记录类型的地址。
+            if [[ ${rr} == A && ${address} =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then
+                target="${address}"
+            elif [[ ${rr} == AAAA && ${address} =~ ^[[:xdigit:]:]+$ && ${address} == *:* ]]; then
+                target="[${address}]"
+            else
+                continue
+            fi
+            found=1
+            if response="$(curl -q --noproxy '*' --silent --show-error --connect-timeout 5 --max-time 10 \
+                --max-filesize 8192 --resolve "${DOMAIN}:80:${target}" --write-out '\n%{http_code}' \
+                "http://${DOMAIN}/.well-known/acme-challenge/${token}")" &&
+                [[ "${response}" == "${token}"$'\n200' ]]; then
+                print_info "${success} (${DOMAIN} → ${address})"
+            else
+                print_warn "${failure} (${DOMAIN} → ${address}, HTTP ${response##*$'\n'})"
+                status=1
+            fi
+        done <<<"${answers}"
+    done
+
+    (( found )) || print_error "$(jq -r '.ssl.http01.no_addresses' <<<"${I18N_DATA}")"
+    return "${status}"
+)
 
 # =============================================================================
 # 函数名称: renew_certificates
@@ -409,13 +502,25 @@ EOF
 # 参数: 无
 # 返回值: 无 (续期成功或失败后退出)
 # =============================================================================
-function renew_certificates() {
+function renew_certificates() (
     # 打印续期信息
     print_info "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.renew.start")"
 
-    # 执行 acme.sh 的强制续期命令
-    "${HOME}/.acme.sh/acme.sh" --cron --force || print_error "$(echo "$I18N_DATA" | jq -r ".${CUR_FILE}.renew.fail")"
-}
+    # 保留 acme.sh 的原始输出，按其返回值判断成功或失败，并为已知的 CA 等待错误给出提示。
+    local renew_log renew_status
+    renew_log="$(mktemp)" || print_error "$(jq -r '.ssl.renew.fail_log' <<<"${I18N_DATA}")"
+    trap 'rm -f -- "${renew_log}"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    "${HOME}/.acme.sh/acme.sh" --cron --force --home "${HOME}/.acme.sh" 2>&1 | tee "${renew_log}"
+    renew_status="${PIPESTATUS[0]}"
+    (( renew_status == 0 )) && return 0
+
+    warn_acme_retry_after "$(<"${renew_log}")"
+    print_warn "$(jq -r '.ssl.renew.http01_hint' <<<"${I18N_DATA}")"
+    print_error "$(jq -r '.ssl.renew.fail' <<<"${I18N_DATA}")"
+)
 
 # =============================================================================
 # 函数名称: stop_renew_certificates
@@ -532,6 +637,7 @@ ${commands_title}:
   --purge             ${cmd_purge}
   --issue             ${cmd_issue}
   --renew             ${cmd_renew}
+  --check-http01      $(jq -r '.ssl.help.cmd_check_http01' <<<"${I18N_DATA}")
   --stop-renew        ${cmd_stop_renew}
   --check-cron        ${cmd_check_cron}
   --info              ${cmd_info}
@@ -565,7 +671,7 @@ function main() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
         # 匹配操作命令
-        --install | --update | --purge | --issue | --renew | --stop-renew | --check-cron | --status | --info | --set-ca)
+        --install | --update | --purge | --issue | --renew | --check-http01 | --stop-renew | --check-cron | --status | --info | --set-ca)
             ACTION="${1#--}" # 提取操作名称
             ;;
         # 匹配域名选项
@@ -598,6 +704,7 @@ function main() {
     purge) purge_acme_sh ;;                # 卸载 acme.sh
     issue) issue_certificate ;;            # 签发证书
     renew) renew_certificates ;;           # 续期证书
+    check-http01) check_http01 ;;          # 检查验证路径（不签发证书）
     stop-renew) stop_renew_certificates ;; # 停止续期
     check-cron) check_cron_jobs ;;         # 检查 cron
     status) check_certificate_status ;;    # 检查状态

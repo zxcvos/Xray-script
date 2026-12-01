@@ -54,6 +54,15 @@
 5. If you encounter 【Could not get nonce, let's try again】 while issuing certificates with SNI, check the [ZeroSSL status page](https://status.zerossl.com/). Most likely ZeroSSL 【Free ACME Service】 is in 【Service disruption】 or 【Service outage】.
 6. To enable SNI, choose **Manage Configuration → Update Configuration → SNI Split Composite**. For a fresh setup, you can also choose **Full Installation → Custom Configuration**, pick an Xray version, and then select SNI. **SNI Configuration** is only for managing an existing SNI deployment.
 
+### Troubleshooting SNI certificate renewal
+
+ZeroSSL is the default CA. Its certificates are requested with OCSP Must-Staple, and Nginx enables OCSP stapling. A failed ZeroSSL order does not cause an automatic CA switch. Let's Encrypt no longer provides OCSP responses and is available only by explicit selection. If an older installation already switched to Let's Encrypt, the update leaves that choice intact; select ZeroSSL in SNI Configuration if you need OCSP stapling.
+
+From the script directory on the origin server, run `bash service/ssl.sh --check-http01 --domain=example.com`. It creates a temporary file in the ACME webroot, checks each A/AAAA address for a direct HTTP `200` response on port 80 with the expected body, and removes the file on exit. It does not submit a CA order.
+
+- If the check fails, verify DNS (including AAAA), port 80, and whether Nginx redirects or blocks `/.well-known/acme-challenge/`. Network reachability from the origin may differ from the CA's.
+- A passing check only confirms that the origin can read the file. If acme.sh reports a pending order and an excessive `Retry-After` delay, check the CA's status or wait rather than forcing repeated renewals.
+
 ## Changelog
 
 1. v2025.11.19 resolves the issue where WARP was enabled without log limits, causing container logs to keep growing and eventually fill up disk space.

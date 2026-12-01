@@ -85,8 +85,8 @@
       "title": "CA 厂商",
       "option1": "ZeroSSL",
       "option2": "Let's Encrypt",
-      "info1": "脚本默认 CA 服务器是 ZeroSSL，有时可能会导致获取证书的时候一直出现：Pending，The CA is processing your order，please just wait.",
-      "info2": "Let's Encrypt 不再支持 OCSP 装订功能，但不影响 REALITY 的使用"
+      "info1": "脚本默认使用 ZeroSSL。订单长时间等待或失败时，脚本不会自动切换 CA。",
+      "info2": "Let's Encrypt 仅在手动选择时使用，已不再提供 OCSP 响应。需要 OCSP 装订时，请保留 ZeroSSL。"
     },
     "config_management": {
       "title": "管理配置",
@@ -411,18 +411,32 @@
       "fail_create_acme_dir": "无法创建 ACME 验证目录: ${ACME_WEBROOT_PATH}",
       "fail_create_cert_dir": "无法创建 SSL 证书目录: ${cert_path}",
       "fail_backup_nginx": "无法备份 Nginx 配置文件: ${nginx_conf}",
+      "no_nginx_conf": "Nginx 正在运行，但找不到预期的 nginx.conf；为避免无法恢复，已停止签发。",
+      "fail_prepare_nginx": "无法准备或验证 HTTP-01 所需的临时 Nginx 配置。",
+      "fail_restore_nginx": "无法恢复 Nginx 配置或服务，请检查 Nginx 及临时工作目录: ${backup_dir}",
       "fail_reload_nginx": "Nginx 重载失败，请检查配置文件。",
       "fail_start_nginx": "Nginx 启动失败，请检查配置文件。",
-      "fail_first_attempt": "首次签发失败，尝试启用调试模式重新签发...",
-      "zerossl_pending_switch": "ZeroSSL 签发失败并出现 Pending（The CA is processing your order），已自动切换为 Let's Encrypt 继续申请。",
       "letsencrypt_retry": "Let's Encrypt 第 ${attempt} 次申请证书...",
       "letsencrypt_fail": "证书申请失败，请检查防火墙与配置。",
-      "fail_ecc_issue": "ECC 证书申请失败。",
+      "fail_zerossl": "ZeroSSL ECC 证书签发失败，未切换 CA。请查看上方 acme.sh 日志。",
       "fail_install_cert": "安装证书失败。"
+    },
+    "acme": {
+      "retry_after": "CA 返回的 Retry-After 时间过长，acme.sh 已停止等待订单。此错误本身不代表 HTTP-01 回源失败。请先检查 CA 状态，再决定是否重试。"
     },
     "renew": {
       "start": "正在强制续期所有 SSL 证书...",
+      "fail_log": "无法创建临时续签诊断日志。",
+      "http01_hint": "若证书使用 webroot 验证，可在源站运行 ssl.sh --check-http01 --domain=你的域名，单独检查 HTTP-01，无需再次提交订单。",
       "fail": "续期失败。"
+    },
+    "http01": {
+      "invalid_domain": "请通过 --domain 指定有效域名。",
+      "fail_write": "无法在 ACME webroot 写入临时验证文件。",
+      "fail_dns": "DNS 查询失败",
+      "no_addresses": "该域名没有可用的 A 或 AAAA 记录。",
+      "pass": "HTTP-01 探针返回了预期内容",
+      "fail_response": "从本机访问 HTTP-01 路径未收到 HTTP 200 及预期内容"
     },
     "stop_renew": {
       "start": "正在停止续期指定的 SSL 证书...",
@@ -450,6 +464,7 @@
       "cmd_purge": "卸载 acme.sh 并删除相关目录",
       "cmd_issue": "签发/更新 SSL 证书",
       "cmd_renew": "强制续期所有 SSL 证书",
+      "cmd_check_http01": "检查 HTTP-01 验证目录是否可访问，不联系 CA",
       "cmd_stop_renew": "停止续期指定的 SSL 证书",
       "cmd_check_cron": "检查自动续期的定时任务设置",
       "cmd_info": "显示 SSL 证书信息",

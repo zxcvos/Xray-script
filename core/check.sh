@@ -204,25 +204,24 @@ function resolve_domain() {
 # 返回值: 0-至少有一个 IP 匹配 1-都不匹配
 # =============================================================================
 function dns_resolution() {
-    local domain=$1 # 获取域名参数
+    local domain="$1" family rr regex expected actual
 
-    # 获取当前服务器的公网 IPv4 和 IPv6 地址
-    local expected_ipv4="$(curl -fsSL ipv4.icanhazip.com)"
-    local expected_ipv6="$(curl -fsSL ipv6.icanhazip.com)"
+    for family in 4 6; do
+        if [[ ${family} == 4 ]]; then
+            rr=A regex="${IPV4_REGEX}"
+        else
+            rr=AAAA regex="${IPV6_REGEX}"
+        fi
+        actual="$(dig +short +time=3 +tries=1 "${domain}." "${rr}" 2>/dev/null)" || continue
+        [[ -n "${actual}" ]] || continue
+        expected="$(curl -q "-${family}" --noproxy '*' -fsS --connect-timeout 3 --max-time 5 "https://ipv${family}.icanhazip.com" 2>/dev/null)" || continue
 
-    local resolved=0 # 初始化标志变量，表示是否匹配
-
-    # 解析域名的 IPv4 和 IPv6 记录
-    local actual_ipv4="$(dig +short "${domain}")"
-    local actual_ipv6="$(dig +short AAAA "${domain}")"
-
-    # 检查解析到的 IPv4 是否包含服务器的 IPv4
-    if [[ ${actual_ipv4} =~ ${expected_ipv4} ]]; then resolved=1; fi
-    # 检查解析到的 IPv6 是否包含服务器的 IPv6
-    if [[ ${actual_ipv6} =~ ${expected_ipv6} ]]; then resolved=1; fi
-
-    # 根据 resolved 标志返回结果
-    [[ ${resolved} -eq 1 ]]
+        # 仅比较有效的公网探测结果与完整的一条地址记录，不匹配 CNAME 或子串。
+        if [[ "${expected}" =~ ${regex} ]] && grep -Fxiq -- "${expected}" <<<"${actual}"; then
+            return 0
+        fi
+    done
+    return 1
 }
 
 # =============================================================================

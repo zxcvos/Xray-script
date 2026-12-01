@@ -1956,8 +1956,11 @@ function handler_change_domain() {
         _error "$(jq -r '.handler.sni.duplicate_domain' <<<"${I18N_DATA}")"
     fi
     ensure_nginx_support_files || _error "failed to sync nginx support files"
-    # 备份旧域名的 Nginx 配置文件
-    [[ -e ${NGINX_CONFIG_DIR}/modules-enabled/stream.conf ]] && cp -f ${NGINX_CONFIG_DIR}/modules-enabled/stream.conf ${SCRIPT_CONFIG_DIR}/stream.conf
+    # 证书签发失败时，ssl.sh 要能重载原配置。签发成功前不启用引用新证书的站点，
+    # 也不删除仍在服务的旧站点。
+    local new_domain="${CONFIG_DATA["${target_domain}"]}"
+    exec_ssl '--issue' "--domain=${new_domain}" || _error "failed to issue certificate for ${new_domain}"
+
     if [[ -e ${NGINX_CONFIG_DIR}/sites-available/${old_domain}.conf ]]; then
         cp -f ${NGINX_CONFIG_DIR}/sites-available/${old_domain}.conf ${SCRIPT_CONFIG_DIR}/${old_domain}.conf
         # 删除旧域名的 Nginx 配置文件
@@ -1975,24 +1978,6 @@ function handler_change_domain() {
     sed -i "s|/yourpath|${XHTTP_PATH}|g" "${NGINX_CONFIG_DIR}/sites-available/${CONFIG_DATA["${target_domain}"]}.conf"
     # 创建从 available 到 enabled 的软链接
     ln -sf "${NGINX_CONFIG_DIR}/sites-available/${CONFIG_DATA["${target_domain}"]}.conf" "${NGINX_CONFIG_DIR}/sites-enabled/${CONFIG_DATA["${target_domain}"]}.conf"
-    # 为新域名申请 SSL 证书
-    if exec_ssl '--issue' --domain=${CONFIG_DATA["${target_domain}"]}; then
-        # 如果旧域名存在
-        if [[ -n "${old_domain}" && "${stop_cert_service}" == "y" ]] && exec_ssl '--status' --domain=${old_domain}; then
-            # 停止旧域名的证书续签
-            exec_ssl '--stop-renew' --domain=${old_domain}
-        fi
-    else
-        # 删除新配置
-        rm -rf ${NGINX_CONFIG_DIR}/sites-{available,enabled}/${CONFIG_DATA["${target_domain}"]}.conf
-        # 恢复备份的 Nginx 配置文件
-        mv -f ${SCRIPT_CONFIG_DIR}/stream.conf ${NGINX_CONFIG_DIR}/modules-enabled/stream.conf
-        mv -f ${SCRIPT_CONFIG_DIR}/${old_domain}.conf ${NGINX_CONFIG_DIR}/sites-available/${old_domain}.conf
-        ln -sf ${NGINX_CONFIG_DIR}/sites-available/${old_domain}.conf ${NGINX_CONFIG_DIR}/sites-enabled/${old_domain}.conf
-        # 重启或启动 Nginx
-        handler_nginx_restart
-        exit 1
-    fi
     # 更新脚本配置中的域名
     SCRIPT_CONFIG="$(echo "${SCRIPT_CONFIG}" | jq --arg key "${target_domain}" --arg domain "${CONFIG_DATA["${target_domain}"]}" '.nginx[$key] = $domain')"
     SCRIPT_CONFIG="$(echo "${SCRIPT_CONFIG}" | jq --arg key "${target_domain}" --arg domain "${old_domain}" 'if $key == "domain" then del(.target[$key]) else . end')"
@@ -2013,7 +1998,11 @@ function handler_change_domain() {
         rebuild_stream_config "${SCRIPT_CONFIG}"
     fi
     # 重启或启动 Nginx
-    handler_nginx_restart
+    handler_nginx_restart || return 1
+    if [[ -n "${old_domain}" && "${old_domain,,}" != "${new_domain,,}" && "${stop_cert_service}" == 'y' ]] &&
+        exec_ssl '--status' "--domain=${old_domain}"; then
+        exec_ssl '--stop-renew' "--domain=${old_domain}"
+    fi
 }
 
 # =============================================================================

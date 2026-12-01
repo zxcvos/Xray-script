@@ -53,6 +53,15 @@
 5. 使用 SNI 获取证书时遇到 【Could not get nonce, let's try again】 请查看 [ZeroSSL 状态页](https://status.zerossl.com/)，大概率是 ZeroSSL 的【Free ACME Service】处于 【Service disruption】或【Service outage】状态。
 6. 启用 SNI：选择「管理配置 → 更新配置 → SNI分流复合配置」。首次安装也可选择「完整安装 → 自定义配置」，选定 Xray 版本后再选择 SNI。「SNI 配置管理」只用于管理已有的 SNI 部署。
 
+### 排查 SNI 证书续签
+
+ZeroSSL 是默认 CA，签发保留 OCSP Must-Staple，Nginx 启用 OCSP 装订。ZeroSSL 订单失败时，脚本不会自动切换 CA。Let's Encrypt 已停止提供 OCSP 响应，只在手动选择时使用。若旧版本已将 CA 切换到 Let's Encrypt，新版本不会擅自更改；需要 OCSP 装订时，请在 SNI 配置管理中手动切回 ZeroSSL。
+
+在源站的脚本目录运行 `bash service/ssl.sh --check-http01 --domain=example.com`。它会在 ACME webroot 暂存一个验证文件，检查各 A/AAAA 地址的 HTTP 80 是否直接返回 `200` 和正确内容，退出时清理文件，不提交 CA 订单。
+
+- 探测失败：检查 DNS（包括 AAAA）、80 端口，以及 Nginx 的 `/.well-known/acme-challenge/` 是否被重定向或拦截。源站自身的连通性可能与 CA 不同。
+- 探测通过：只能确认从本机能读到验证文件，不代表 CA 已完成续签。若 acme.sh 显示订单仍在处理且 `Retry-After` 超限，应先查看 CA 状态或等候，不要反复强制续签。
+
 ## 更新日志
 
 1. v2025.11.19 版本解决【开启 WARP 时没有设置日志限制，导致容器日志会一直叠加，最终占满硬盘空间】问题。

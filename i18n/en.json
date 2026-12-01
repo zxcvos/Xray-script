@@ -85,8 +85,8 @@
       "title": "CA Vendor",
       "option1": "ZeroSSL",
       "option2": "Let's Encrypt",
-      "info1": "The script defaults to ZeroSSL as the CA server, which may sometimes cause certificate issuance to stay at: Pending, The CA is processing your order, please just wait.",
-      "info2": "Let's Encrypt no longer supports OCSP stapling, but this does not affect REALITY usage"
+      "info1": "ZeroSSL is the default. If its order stays pending or fails, the script keeps ZeroSSL instead of switching CAs.",
+      "info2": "Let's Encrypt is an opt-in alternative. It no longer provides OCSP responses; keep ZeroSSL if you need OCSP stapling."
     },
     "config_management": {
       "title": "Configuration Management",
@@ -411,18 +411,32 @@
       "fail_create_acme_dir": "Failed to create ACME challenge directory: ${ACME_WEBROOT_PATH}",
       "fail_create_cert_dir": "Failed to create SSL certificate directory: ${cert_path}",
       "fail_backup_nginx": "Failed to backup Nginx config file: ${nginx_conf}",
+      "no_nginx_conf": "Nginx is running without the expected nginx.conf. Refusing to replace its configuration.",
+      "fail_prepare_nginx": "Failed to prepare or validate the temporary Nginx configuration for HTTP-01.",
+      "fail_restore_nginx": "Failed to restore the Nginx configuration or service. Check Nginx and the working directory: ${backup_dir}",
       "fail_reload_nginx": "Failed to reload Nginx, please check config file.",
       "fail_start_nginx": "Failed to start Nginx, please check config file.",
-      "fail_first_attempt": "First attempt failed, trying again with debug mode...",
-      "zerossl_pending_switch": "ZeroSSL issuance failed with Pending (The CA is processing your order). Switched to Let's Encrypt and continuing certificate issuance.",
       "letsencrypt_retry": "Let's Encrypt certificate attempt ${attempt}...",
       "letsencrypt_fail": "Certificate issuance failed. Please check firewall and configuration.",
-      "fail_ecc_issue": "ECC certificate application failed.",
+      "fail_zerossl": "ZeroSSL ECC certificate issuance failed. The configured CA has not changed; see the acme.sh output above.",
       "fail_install_cert": "Failed to install certificate."
+    },
+    "acme": {
+      "retry_after": "acme.sh stopped waiting for a CA order because its Retry-After delay was too long. This does not by itself indicate a failed HTTP-01 request. Check the CA's status before retrying."
     },
     "renew": {
       "start": "Forcing renewal of all SSL certificates...",
+      "fail_log": "Failed to create a temporary renewal diagnostic log.",
+      "http01_hint": "For webroot certificates, run ssl.sh --check-http01 --domain=YOUR_DOMAIN on the origin to check HTTP-01 without submitting another order.",
       "fail": "Renewal failed."
+    },
+    "http01": {
+      "invalid_domain": "Specify a valid domain with --domain.",
+      "fail_write": "Could not write a temporary probe to the ACME webroot.",
+      "fail_dns": "DNS query failed",
+      "no_addresses": "No A or AAAA records were found for this domain.",
+      "pass": "HTTP-01 probe returned the expected body",
+      "fail_response": "HTTP-01 probe did not return HTTP 200 with the expected body from this host"
     },
     "stop_renew": {
       "start": "Stopping renewal of the specified SSL certificate...",
@@ -450,6 +464,7 @@
       "cmd_purge": "Uninstall acme.sh and delete related directories",
       "cmd_issue": "Issue/Renew SSL certificate",
       "cmd_renew": "Force renewal of all SSL certificates",
+      "cmd_check_http01": "Check HTTP-01 webroot access without contacting a CA",
       "cmd_stop_renew": "Stop renewal of the specified SSL certificate",
       "cmd_check_cron": "Check automatic renewal cron job settings",
       "cmd_info": "Display SSL certificate information",
