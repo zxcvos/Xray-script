@@ -99,6 +99,7 @@ ZeroSSL 是默认 CA，签发保留 OCSP Must-Staple，Nginx 启用 OCSP 装订�
    3. REALITY 目标可填 `example.com:8443`，TCP 和 TLS 检查会使用指定端口。只填域名时仍默认使用 `443`；Xray 的监听端口单独设置（#61）。
    4. 未启用 SNI 时，误选「SNI 配置管理」会提示启用入口并返回菜单，不会改动配置（#43）。配置 SNI 时，REALITY 和 CDN 域名必须不同（#48）。
    5. Cloudreve v4 的常规和 Watchtower 部署模板均固定使用 `postgres:17`。已有部署若使用 `latest`，请先确认数据库当前主版本，再将镜像固定为该版本；跨主版本需先备份并单独迁移（#45）。
+6. v2026.12.01 在 SNI 证书签发失败后恢复 Nginx 配置及运行状态，并修复公网 IPv6 探测失败时可能误放行域名的问题（#48）。升级时迁移未修改的旧版 Nginx 模板，修复 HTTP-01 路由和 Cloudreve 的 HTTP/3 回源 Host，并提供 ZeroSSL 续签诊断（#45）。已有用户重新运行脚本，按提示更新即可，无需重装。
 
 ## 分享链接
 

@@ -100,6 +100,7 @@ From the script directory on the origin server, run `bash service/ssl.sh --check
    3. A REALITY target such as `example.com:8443` uses the specified port for TCP and TLS checks. A bare hostname still defaults to `443`; the Xray listen port is configured separately (#61).
    4. Opening **SNI Configuration** before enabling SNI shows the setup path and returns to the menu without changing configuration (#43). SNI requires different domains for REALITY and CDN (#48).
    5. Both the standard and Watchtower templates for Cloudreve v4 pin `postgres:17`. If an existing deployment uses `latest`, check the running database's major version and pin the image to match it. Back up and migrate separately before changing major versions (#45).
+6. v2026.12.01 restores Nginx configuration and service state after failed SNI certificate issuance and prevents incorrect domain validation when public IPv6 detection fails (#48). It migrates unmodified legacy Nginx templates to fix HTTP-01 routing and the upstream Host for Cloudreve over HTTP/3, and adds ZeroSSL renewal diagnostics (#45). Run the script again and accept the update; no reinstall is needed.
 
 ## Share Links
 
